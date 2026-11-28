@@ -6,6 +6,8 @@
 - Support at least two users, with separate listening progress.
 - Browse audiobooks using the existing author/book folder structure, without
   rearranging the library for another application.
+- Read the audiobook library from an SMB share, which can be mounted on the
+  host and made available to the server as a library folder.
 - Scan and search the library.
 - Play audiobooks and resume where each user left off.
 - Display cover art.
