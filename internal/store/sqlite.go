@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	"github.com/ctdine/Booksonic-Go/internal/auth"
+	"github.com/ctdine/Booksonic-Go/internal/library"
 	_ "github.com/mattn/go-sqlite3"
 )
 
@@ -56,6 +57,33 @@ func OpenSQLite(ctx context.Context, path string) (*SQLite, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("create user table: %w", err)
 	}
+	if _, err := db.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS library_items (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			library_root TEXT NOT NULL,
+			path TEXT NOT NULL,
+			parent_path TEXT,
+			name TEXT NOT NULL,
+			title TEXT NOT NULL,
+			is_root INTEGER NOT NULL DEFAULT 0 CHECK (is_root IN (0, 1)),
+			is_dir INTEGER NOT NULL CHECK (is_dir IN (0, 1)),
+			is_album INTEGER NOT NULL DEFAULT 0 CHECK (is_album IN (0, 1)),
+			artist TEXT,
+			album TEXT,
+			track INTEGER,
+			size INTEGER NOT NULL DEFAULT 0,
+			modified_ns INTEGER NOT NULL DEFAULT 0,
+			generation INTEGER NOT NULL,
+			UNIQUE (library_root, path)
+		);
+		CREATE INDEX IF NOT EXISTS library_items_parent_idx
+			ON library_items (library_root, parent_path);
+		CREATE INDEX IF NOT EXISTS library_items_album_idx
+			ON library_items (library_root, is_album, name);
+	`); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("create library tables: %w", err)
+	}
 	if err := os.Chmod(absolutePath, 0600); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("protect SQLite database file: %w", err)
@@ -69,6 +97,8 @@ func (s *SQLite) Close() error {
 	}
 	return nil
 }
+
+var _ library.Repository = (*SQLite)(nil)
 
 func (s *SQLite) FindUser(ctx context.Context, username string) (auth.User, error) {
 	var user auth.User

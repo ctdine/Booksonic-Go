@@ -1,0 +1,277 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/ctdine/Booksonic-Go/internal/library"
+)
+
+const libraryItemColumns = `
+	id, library_root, path, parent_path, name, title, is_root, is_dir,
+	is_album, artist, album, track, size, modified_ns
+`
+
+func (s *SQLite) SaveScan(ctx context.Context, root string, items []library.Item) (int64, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin library scan save: %w", err)
+	}
+	defer tx.Rollback()
+
+	var rootID, generation int64
+	err = tx.QueryRowContext(ctx,
+		"SELECT id, generation FROM library_items WHERE library_root = ? AND is_root = 1",
+		root,
+	).Scan(&rootID, &generation)
+	if errors.Is(err, sql.ErrNoRows) {
+		generation = 1
+		rootItem := rootItem(items, root)
+		rootID, err = insertItem(ctx, tx, root, rootItem, generation)
+		if err != nil {
+			return 0, err
+		}
+	} else if err != nil {
+		return 0, fmt.Errorf("find library root: %w", err)
+	} else {
+		generation++
+		if _, err := tx.ExecContext(ctx,
+			"UPDATE library_items SET generation = ? WHERE id = ?",
+			generation, rootID,
+		); err != nil {
+			return 0, fmt.Errorf("mark library scan generation: %w", err)
+		}
+	}
+
+	for _, item := range items {
+		track := any(nil)
+		if item.Track != nil {
+			track = *item.Track
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO library_items (
+				library_root, path, parent_path, name, title, is_root, is_dir,
+				is_album, artist, album, track, size, modified_ns, generation
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(library_root, path) DO UPDATE SET
+				parent_path = excluded.parent_path,
+				name = excluded.name,
+				title = excluded.title,
+				is_root = excluded.is_root,
+				is_dir = excluded.is_dir,
+				is_album = excluded.is_album,
+				artist = excluded.artist,
+				album = excluded.album,
+				track = excluded.track,
+				size = excluded.size,
+				modified_ns = excluded.modified_ns,
+				generation = excluded.generation
+		`,
+			root, item.Path, item.ParentPath, item.Name, item.Title,
+			boolInt(item.IsRoot), boolInt(item.IsDir), boolInt(item.IsAlbum),
+			nullableString(item.Artist), nullableString(item.Album), track,
+			item.Size, item.ModifiedAt.UnixNano(), generation,
+		); err != nil {
+			return 0, fmt.Errorf("save scanned library item: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx,
+		"DELETE FROM library_items WHERE library_root = ? AND generation <> ?",
+		root, generation,
+	); err != nil {
+		return 0, fmt.Errorf("remove missing library items: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit library scan: %w", err)
+	}
+	return rootID, nil
+}
+
+func rootItem(items []library.Item, root string) library.Item {
+	for _, item := range items {
+		if item.IsRoot {
+			return item
+		}
+	}
+	return library.Item{
+		Library: root,
+		Path:    root,
+		Name:    root,
+		Title:   root,
+		IsRoot:  true,
+		IsDir:   true,
+	}
+}
+
+func insertItem(ctx context.Context, tx *sql.Tx, root string, item library.Item, generation int64) (int64, error) {
+	result, err := tx.ExecContext(ctx, `
+		INSERT INTO library_items (
+			library_root, path, parent_path, name, title, is_root, is_dir,
+			is_album, artist, album, track, size, modified_ns, generation
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`,
+		root, item.Path, item.ParentPath, item.Name, item.Title,
+		boolInt(item.IsRoot), boolInt(item.IsDir), boolInt(item.IsAlbum),
+		nullableString(item.Artist), nullableString(item.Album), nullableTrack(item.Track),
+		item.Size, item.ModifiedAt.UnixNano(), generation,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("insert library root: %w", err)
+	}
+	id, err := result.LastInsertId()
+	if err != nil {
+		return 0, fmt.Errorf("read library root ID: %w", err)
+	}
+	return id, nil
+}
+
+func (s *SQLite) Libraries(ctx context.Context) ([]library.Item, error) {
+	rows, err := s.db.QueryContext(ctx,
+		"SELECT "+libraryItemColumns+" FROM library_items WHERE is_root = 1 ORDER BY name COLLATE NOCASE",
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list library roots: %w", err)
+	}
+	defer rows.Close()
+	return collectItems(rows)
+}
+
+func (s *SQLite) ItemByID(ctx context.Context, id int64) (library.Item, error) {
+	item, err := scanItem(s.db.QueryRowContext(ctx,
+		"SELECT "+libraryItemColumns+" FROM library_items WHERE id = ?",
+		id,
+	))
+	if errors.Is(err, sql.ErrNoRows) {
+		return library.Item{}, library.ErrItemNotFound
+	}
+	if err != nil {
+		return library.Item{}, fmt.Errorf("find library item: %w", err)
+	}
+	return item, nil
+}
+
+func (s *SQLite) Children(ctx context.Context, parentID int64) ([]library.Item, error) {
+	parent, err := s.ItemByID(ctx, parentID)
+	if err != nil {
+		return nil, err
+	}
+	if !parent.IsDir {
+		return []library.Item{}, nil
+	}
+	rows, err := s.db.QueryContext(ctx,
+		"SELECT "+libraryItemColumns+" FROM library_items WHERE library_root = ? AND parent_path = ? ORDER BY is_dir DESC, CASE WHEN track IS NULL THEN 1 ELSE 0 END, track, name COLLATE NOCASE, path",
+		parent.Library, parent.Path,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list library children: %w", err)
+	}
+	defer rows.Close()
+	return collectItems(rows)
+}
+
+func (s *SQLite) SearchAlbums(ctx context.Context, rootID int64, query string, offset, limit int) ([]library.Item, error) {
+	root, err := s.ItemByID(ctx, rootID)
+	if err != nil {
+		return nil, err
+	}
+	if !root.IsRoot {
+		return nil, library.ErrItemNotFound
+	}
+	if limit <= 0 || limit > 500 {
+		limit = 20
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	pattern := "%" + escapeLike(query) + "%"
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT `+libraryItemColumns+`
+		FROM library_items
+		WHERE library_root = ? AND is_album = 1
+			AND (name LIKE ? ESCAPE '\' OR album LIKE ? ESCAPE '\' OR artist LIKE ? ESCAPE '\')
+		ORDER BY name COLLATE NOCASE, path
+		LIMIT ? OFFSET ?
+	`, root.Library, pattern, pattern, pattern, limit, offset)
+	if err != nil {
+		return nil, fmt.Errorf("search library albums: %w", err)
+	}
+	defer rows.Close()
+	return collectItems(rows)
+}
+
+func collectItems(rows *sql.Rows) ([]library.Item, error) {
+	items := make([]library.Item, 0)
+	for rows.Next() {
+		item, err := scanItem(rows)
+		if err != nil {
+			return nil, fmt.Errorf("read library item: %w", err)
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate library items: %w", err)
+	}
+	return items, nil
+}
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanItem(row rowScanner) (library.Item, error) {
+	var item library.Item
+	var root, dir, album int
+	var parent, artist, albumName sql.NullString
+	var track sql.NullInt64
+	var modified int64
+	err := row.Scan(
+		&item.ID, &item.Library, &item.Path, &parent, &item.Name, &item.Title,
+		&root, &dir, &album, &artist, &albumName, &track, &item.Size, &modified,
+	)
+	if err != nil {
+		return library.Item{}, err
+	}
+	item.ParentPath = parent.String
+	item.IsRoot = root == 1
+	item.IsDir = dir == 1
+	item.IsAlbum = album == 1
+	item.Artist = artist.String
+	item.Album = albumName.String
+	if track.Valid {
+		value := int(track.Int64)
+		item.Track = &value
+	}
+	item.ModifiedAt = time.Unix(0, modified)
+	return item, nil
+}
+
+func boolInt(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
+}
+
+func nullableString(value string) any {
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+	return value
+}
+
+func nullableTrack(track *int) any {
+	if track == nil {
+		return nil
+	}
+	return *track
+}
+
+func escapeLike(value string) string {
+	value = strings.ReplaceAll(value, `\`, `\\`)
+	value = strings.ReplaceAll(value, `%`, `\%`)
+	return strings.ReplaceAll(value, `_`, `\_`)
+}

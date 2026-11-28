@@ -1,0 +1,34 @@
+package library
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+var ErrItemNotFound = errors.New("library item not found")
+
+type Item struct {
+	ID         int64
+	Library    string
+	Path       string
+	ParentPath string
+	Name       string
+	Title      string
+	IsRoot     bool
+	IsDir      bool
+	IsAlbum    bool
+	Artist     string
+	Album      string
+	Track      *int
+	Size       int64
+	ModifiedAt time.Time
+}
+
+type Repository interface {
+	SaveScan(ctx context.Context, root string, items []Item) (int64, error)
+	Libraries(ctx context.Context) ([]Item, error)
+	ItemByID(ctx context.Context, id int64) (Item, error)
+	Children(ctx context.Context, parentID int64) ([]Item, error)
+	SearchAlbums(ctx context.Context, rootID int64, query string, offset, limit int) ([]Item, error)
+}

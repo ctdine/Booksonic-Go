@@ -5,8 +5,10 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/ctdine/Booksonic-Go/internal/auth"
+	"github.com/ctdine/Booksonic-Go/internal/library"
 	"github.com/ctdine/Booksonic-Go/internal/users"
 )
 
@@ -88,4 +90,80 @@ func userMatchesPassword(t *testing.T, credentials *auth.Credentials, user auth.
 		t.Fatal(err)
 	}
 	return got == want
+}
+
+func TestLibraryScanPersistenceAndReplacement(t *testing.T) {
+	ctx := context.Background()
+	database, err := OpenSQLite(ctx, filepath.Join(t.TempDir(), "booksonic.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	root := filepath.Join(t.TempDir(), "library")
+	authorPath := filepath.Join(root, "Alex Example")
+	bookPath := filepath.Join(authorPath, "The Quiet Voyage")
+	chapterPath := filepath.Join(bookPath, "01 - Chapter 1.mp3")
+	now := time.Now().UTC()
+	track := 1
+	items := []library.Item{
+		{Library: root, Path: root, Name: "library", Title: "library", IsRoot: true, IsDir: true, ModifiedAt: now},
+		{Library: root, Path: authorPath, ParentPath: root, Name: "Alex Example", Title: "Alex Example", IsDir: true, ModifiedAt: now},
+		{Library: root, Path: bookPath, ParentPath: authorPath, Name: "The Quiet Voyage", Title: "The Quiet Voyage", IsDir: true, IsAlbum: true, ModifiedAt: now},
+		{Library: root, Path: chapterPath, ParentPath: bookPath, Name: "01 - Chapter 1.mp3", Title: "Chapter 1", Track: &track, ModifiedAt: now},
+	}
+	rootID, err := database.SaveScan(ctx, root, items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	libraries, err := database.Libraries(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(libraries) != 1 || libraries[0].ID != rootID {
+		t.Fatalf("unexpected libraries: %+v", libraries)
+	}
+	authors, err := database.Children(ctx, rootID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(authors) != 1 || authors[0].Name != "Alex Example" {
+		t.Fatalf("unexpected author directories: %+v", authors)
+	}
+	books, err := database.Children(ctx, authors[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(books) != 1 || books[0].Name != "The Quiet Voyage" {
+		t.Fatalf("unexpected book directories: %+v", books)
+	}
+	matches, err := database.SearchAlbums(ctx, rootID, "Quiet Voyage", 0, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(matches) != 1 || matches[0].ID != books[0].ID {
+		t.Fatalf("unexpected album search results: %+v", matches)
+	}
+
+	rootIDAfterRescan, err := database.SaveScan(ctx, root, items[:3])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rootIDAfterRescan != rootID {
+		t.Fatalf("root ID changed from %d to %d after rescan", rootID, rootIDAfterRescan)
+	}
+	books, err = database.Children(ctx, authors[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chapters, err := database.Children(ctx, books[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chapters) != 0 {
+		t.Fatalf("removed chapter remained after rescan: %+v", chapters)
+	}
+	if _, err := database.ItemByID(ctx, -1); !errors.Is(err, library.ErrItemNotFound) {
+		t.Fatalf("missing library item returned %v", err)
+	}
 }
