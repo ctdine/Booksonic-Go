@@ -173,6 +173,37 @@ func (s *SQLite) Children(ctx context.Context, parentID int64) ([]library.Item, 
 	return collectItems(rows)
 }
 
+func (s *SQLite) SearchArtists(ctx context.Context, rootID int64, query string, offset, limit int) ([]library.Item, error) {
+	root, err := s.ItemByID(ctx, rootID)
+	if err != nil {
+		return nil, err
+	}
+	if !root.IsRoot {
+		return nil, library.ErrItemNotFound
+	}
+	if strings.TrimSpace(query) == "" {
+		return []library.Item{}, nil
+	}
+	offset, limit = normalizeSearchPage(offset, limit)
+	if limit == 0 {
+		return []library.Item{}, nil
+	}
+	pattern := "%" + escapeLike(strings.TrimSpace(query)) + "%"
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT `+libraryItemColumns+`
+		FROM library_items
+		WHERE library_root = ? AND is_dir = 1 AND is_root = 0 AND parent_path = ?
+			AND (name LIKE ? ESCAPE '\' OR artist LIKE ? ESCAPE '\')
+		ORDER BY name COLLATE NOCASE, path
+		LIMIT ? OFFSET ?
+	`, root.Library, root.Path, pattern, pattern, limit, offset)
+	if err != nil {
+		return nil, fmt.Errorf("search library authors: %w", err)
+	}
+	defer rows.Close()
+	return collectItems(rows)
+}
+
 func (s *SQLite) SearchAlbums(ctx context.Context, rootID int64, query string, offset, limit int) ([]library.Item, error) {
 	root, err := s.ItemByID(ctx, rootID)
 	if err != nil {
@@ -181,13 +212,14 @@ func (s *SQLite) SearchAlbums(ctx context.Context, rootID int64, query string, o
 	if !root.IsRoot {
 		return nil, library.ErrItemNotFound
 	}
-	if limit <= 0 || limit > 500 {
-		limit = 20
+	if strings.TrimSpace(query) == "" {
+		return []library.Item{}, nil
 	}
-	if offset < 0 {
-		offset = 0
+	offset, limit = normalizeSearchPage(offset, limit)
+	if limit == 0 {
+		return []library.Item{}, nil
 	}
-	pattern := "%" + escapeLike(query) + "%"
+	pattern := "%" + escapeLike(strings.TrimSpace(query)) + "%"
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT `+libraryItemColumns+`
 		FROM library_items
@@ -201,6 +233,50 @@ func (s *SQLite) SearchAlbums(ctx context.Context, rootID int64, query string, o
 	}
 	defer rows.Close()
 	return collectItems(rows)
+}
+
+func (s *SQLite) SearchSongs(ctx context.Context, rootID int64, query string, offset, limit int) ([]library.Item, error) {
+	root, err := s.ItemByID(ctx, rootID)
+	if err != nil {
+		return nil, err
+	}
+	if !root.IsRoot {
+		return nil, library.ErrItemNotFound
+	}
+	if strings.TrimSpace(query) == "" {
+		return []library.Item{}, nil
+	}
+	offset, limit = normalizeSearchPage(offset, limit)
+	if limit == 0 {
+		return []library.Item{}, nil
+	}
+	pattern := "%" + escapeLike(strings.TrimSpace(query)) + "%"
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT `+libraryItemColumns+`
+		FROM library_items
+		WHERE library_root = ? AND is_dir = 0
+			AND (title LIKE ? ESCAPE '\' OR artist LIKE ? ESCAPE '\')
+		ORDER BY name COLLATE NOCASE, path
+		LIMIT ? OFFSET ?
+	`, root.Library, pattern, pattern, limit, offset)
+	if err != nil {
+		return nil, fmt.Errorf("search library chapters: %w", err)
+	}
+	defer rows.Close()
+	return collectItems(rows)
+}
+
+func normalizeSearchPage(offset, limit int) (int, int) {
+	if offset < 0 {
+		offset = 0
+	}
+	if limit < 0 {
+		limit = 0
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	return offset, limit
 }
 
 func collectItems(rows *sql.Rows) ([]library.Item, error) {

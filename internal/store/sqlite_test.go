@@ -130,6 +130,13 @@ func TestLibraryScanPersistenceAndReplacement(t *testing.T) {
 	if len(authors) != 1 || authors[0].Name != "Alex Example" {
 		t.Fatalf("unexpected author directories: %+v", authors)
 	}
+	authorMatches, err := database.SearchArtists(ctx, rootID, "alex", 0, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(authorMatches) != 1 || authorMatches[0].ID != authors[0].ID {
+		t.Fatalf("unexpected author search results: %+v", authorMatches)
+	}
 	books, err := database.Children(ctx, authors[0].ID)
 	if err != nil {
 		t.Fatal(err)
@@ -143,6 +150,13 @@ func TestLibraryScanPersistenceAndReplacement(t *testing.T) {
 	}
 	if len(matches) != 1 || matches[0].ID != books[0].ID {
 		t.Fatalf("unexpected album search results: %+v", matches)
+	}
+	songMatches, err := database.SearchSongs(ctx, rootID, "chapter", 0, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(songMatches) != 1 || songMatches[0].Title != "Chapter 1" || songMatches[0].Track == nil || *songMatches[0].Track != 1 {
+		t.Fatalf("unexpected chapter search results: %+v", songMatches)
 	}
 
 	rootIDAfterRescan, err := database.SaveScan(ctx, root, items[:3])

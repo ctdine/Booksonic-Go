@@ -30,5 +30,7 @@ type Repository interface {
 	Libraries(ctx context.Context) ([]Item, error)
 	ItemByID(ctx context.Context, id int64) (Item, error)
 	Children(ctx context.Context, parentID int64) ([]Item, error)
+	SearchArtists(ctx context.Context, rootID int64, query string, offset, limit int) ([]Item, error)
 	SearchAlbums(ctx context.Context, rootID int64, query string, offset, limit int) ([]Item, error)
+	SearchSongs(ctx context.Context, rootID int64, query string, offset, limit int) ([]Item, error)
 }

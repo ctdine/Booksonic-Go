@@ -98,8 +98,16 @@ func (s *Scanner) Children(ctx context.Context, id int64) ([]Item, error) {
 	return s.repository.Children(ctx, id)
 }
 
+func (s *Scanner) SearchArtists(ctx context.Context, rootID int64, query string, offset, limit int) ([]Item, error) {
+	return s.repository.SearchArtists(ctx, rootID, query, offset, limit)
+}
+
 func (s *Scanner) SearchAlbums(ctx context.Context, rootID int64, query string, offset, limit int) ([]Item, error) {
 	return s.repository.SearchAlbums(ctx, rootID, query, offset, limit)
+}
+
+func (s *Scanner) SearchSongs(ctx context.Context, rootID int64, query string, offset, limit int) ([]Item, error) {
+	return s.repository.SearchSongs(ctx, rootID, query, offset, limit)
 }
 
 func (s *Scanner) scan(ctx context.Context) error {
@@ -191,8 +199,24 @@ func (s *Scanner) scan(ctx context.Context) error {
 		item.Album = metadata.Album
 		item.Track = metadata.Track
 		items = append(items, item)
-		if parentIndex, ok := directories[item.ParentPath]; ok {
-			items[parentIndex].IsAlbum = true
+		if item.ParentPath != s.root {
+			if parentIndex, ok := directories[item.ParentPath]; ok {
+				album := &items[parentIndex]
+				album.IsAlbum = true
+				if album.Album == "" {
+					album.Album = metadata.Album
+				}
+				if album.Artist == "" {
+					album.Artist = metadata.Artist
+				}
+			}
+		}
+		if metadata.Artist != "" {
+			for parentPath := item.ParentPath; parentPath != s.root; parentPath = filepath.Dir(parentPath) {
+				if parentIndex, ok := directories[parentPath]; ok && items[parentIndex].Artist == "" {
+					items[parentIndex].Artist = metadata.Artist
+				}
+			}
 		}
 		scanned++
 		s.setCount(scanned)

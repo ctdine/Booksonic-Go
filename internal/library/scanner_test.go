@@ -24,8 +24,18 @@ func (*memoryRepository) Libraries(context.Context) ([]Item, error) { return nil
 func (*memoryRepository) ItemByID(context.Context, int64) (Item, error) {
 	return Item{}, ErrItemNotFound
 }
+
 func (*memoryRepository) Children(context.Context, int64) ([]Item, error) { return nil, nil }
+
+func (*memoryRepository) SearchArtists(context.Context, int64, string, int, int) ([]Item, error) {
+	return nil, nil
+}
+
 func (*memoryRepository) SearchAlbums(context.Context, int64, string, int, int) ([]Item, error) {
+	return nil, nil
+}
+
+func (*memoryRepository) SearchSongs(context.Context, int64, string, int, int) ([]Item, error) {
 	return nil, nil
 }
 
@@ -109,6 +119,13 @@ func TestScanReadsTaggedAudioAndSkipsOutsideSymlinks(t *testing.T) {
 	}
 	if !itemsByPath[book].IsAlbum || itemsByPath[filepath.Join(root, "Alex Example")].IsAlbum {
 		t.Fatal("album detection did not distinguish book folders from authors")
+	}
+	if itemsByPath[book].Album != "The Quiet Voyage" || itemsByPath[book].Artist != "Alex Example" {
+		t.Fatalf("book folder did not retain its tagged search fields: %+v", itemsByPath[book])
+	}
+	author := itemsByPath[filepath.Join(root, "Alex Example")]
+	if author.Artist != "Alex Example" {
+		t.Fatalf("author folder did not retain its tagged artist: %+v", author)
 	}
 }
 
