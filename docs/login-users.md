@@ -1,7 +1,8 @@
 # Go server login, users, and library scan
 
 The Go server provides Subsonic login checks, local user management, library
-scanning, browsing, and album search. Playback is not connected yet.
+scanning, author/book/chapter browsing, and search across those entries.
+Playback is not connected yet.
 
 ## Set up the server
 
@@ -45,7 +46,7 @@ saves the folder tree and audio tags in SQLite. It skips hidden entries and
 symbolic links. Plain-password login sends the password over the connection,
 so use HTTPS when connecting through a network.
 
-## Check login with the API tests
+## Check login and browsing with the API tests
 
 Start the Go server with `BOOKSONIC_LIBRARY_DIR` set, then set `BOOKSONIC_USER`
 and `BOOKSONIC_PASSWORD` for an administrator test account and run

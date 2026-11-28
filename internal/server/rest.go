@@ -47,24 +47,37 @@ type apiError struct {
 }
 
 type apiEntry struct {
-	ID    int64  `json:"id" xml:"id,attr"`
-	Name  string `json:"name,omitempty" xml:"name,attr,omitempty"`
-	Title string `json:"title,omitempty" xml:"title,attr,omitempty"`
-	IsDir bool   `json:"isDir,omitempty" xml:"isDir,attr,omitempty"`
-	Track *int   `json:"track,omitempty" xml:"track,attr,omitempty"`
+	ID     int64  `json:"id" xml:"id,attr"`
+	Name   string `json:"name,omitempty" xml:"name,attr,omitempty"`
+	Title  string `json:"title,omitempty" xml:"title,attr,omitempty"`
+	Artist string `json:"artist,omitempty" xml:"artist,attr,omitempty"`
+	Album  string `json:"album,omitempty" xml:"album,attr,omitempty"`
+	IsDir  bool   `json:"isDir" xml:"isDir,attr"`
+	Track  *int   `json:"track,omitempty" xml:"track,attr,omitempty"`
+}
+
+type apiArtist struct {
+	ID   int64  `json:"id" xml:"id,attr"`
+	Name string `json:"name" xml:"name,attr"`
+}
+
+type musicFolderEntry struct {
+	ID   int64  `json:"id" xml:"id,attr"`
+	Name string `json:"name" xml:"name,attr"`
 }
 
 type musicFoldersResponse struct {
-	MusicFolder []apiEntry `json:"musicFolder" xml:"musicFolder"`
+	MusicFolder []musicFolderEntry `json:"musicFolder" xml:"musicFolder"`
 }
 
 type indexesResponse struct {
 	Index []indexResponse `json:"index" xml:"index"`
+	Child []apiEntry      `json:"child,omitempty" xml:"child,omitempty"`
 }
 
 type indexResponse struct {
-	Name   string     `json:"name" xml:"name,attr"`
-	Artist []apiEntry `json:"artist,omitempty" xml:"artist,omitempty"`
+	Name   string      `json:"name" xml:"name,attr"`
+	Artist []apiArtist `json:"artist,omitempty" xml:"artist,omitempty"`
 }
 
 type directoryResponse struct {
@@ -74,7 +87,9 @@ type directoryResponse struct {
 }
 
 type searchResult2Response struct {
-	Album []apiEntry `json:"album,omitempty" xml:"album,omitempty"`
+	Artist []apiArtist `json:"artist,omitempty" xml:"artist,omitempty"`
+	Album  []apiEntry  `json:"album,omitempty" xml:"album,omitempty"`
+	Song   []apiEntry  `json:"song,omitempty" xml:"song,omitempty"`
 }
 
 type scanStatusResponse struct {
@@ -193,7 +208,7 @@ func clientAddress(remoteAddress string) string {
 }
 
 func (h *RESTHandler) getMusicFolders(w http.ResponseWriter, r *http.Request, format string) {
-	response := apiResponse{Status: "ok", MusicFolders: &musicFoldersResponse{MusicFolder: []apiEntry{}}}
+	response := apiResponse{Status: "ok", MusicFolders: &musicFoldersResponse{MusicFolder: []musicFolderEntry{}}}
 	if h.scanner == nil {
 		h.writeResponse(w, format, response)
 		return
@@ -204,7 +219,7 @@ func (h *RESTHandler) getMusicFolders(w http.ResponseWriter, r *http.Request, fo
 		return
 	}
 	for _, folder := range folders {
-		response.MusicFolders.MusicFolder = append(response.MusicFolders.MusicFolder, apiEntry{
+		response.MusicFolders.MusicFolder = append(response.MusicFolders.MusicFolder, musicFolderEntry{
 			ID:   folder.ID,
 			Name: folder.Name,
 		})
@@ -232,7 +247,7 @@ func (h *RESTHandler) getIndexes(w http.ResponseWriter, r *http.Request, format 
 		folders = filterFolder(folders, id)
 	}
 
-	grouped := make(map[string][]apiEntry)
+	grouped := make(map[string][]apiArtist)
 	for _, folder := range folders {
 		children, err := h.scanner.Children(r.Context(), folder.ID)
 		if err != nil {
@@ -240,15 +255,15 @@ func (h *RESTHandler) getIndexes(w http.ResponseWriter, r *http.Request, format 
 			return
 		}
 		for _, child := range children {
-			if child.IsDir {
-				group := library.IndexGroup(child.Name)
-				grouped[group] = append(grouped[group], apiEntry{
-					ID:    child.ID,
-					Name:  child.Name,
-					Title: child.Name,
-					IsDir: true,
-				})
+			if !child.IsDir {
+				response.Indexes.Child = append(response.Indexes.Child, childEntry(child))
+				continue
 			}
+			group := library.IndexGroup(child.Name)
+			grouped[group] = append(grouped[group], apiArtist{
+				ID:   child.ID,
+				Name: child.Name,
+			})
 		}
 	}
 	groups := make([]string, 0, len(grouped))
@@ -257,10 +272,7 @@ func (h *RESTHandler) getIndexes(w http.ResponseWriter, r *http.Request, format 
 	}
 	sort.Strings(groups)
 	for _, group := range groups {
-		response.Indexes.Index = append(response.Indexes.Index, indexResponse{
-			Name:   group,
-			Artist: grouped[group],
-		})
+		response.Indexes.Index = append(response.Indexes.Index, indexResponse{Name: group, Artist: grouped[group]})
 	}
 	h.writeResponse(w, format, response)
 }
@@ -292,10 +304,12 @@ func (h *RESTHandler) getMusicDirectory(w http.ResponseWriter, r *http.Request, 
 	directory := &directoryResponse{ID: item.ID, Name: item.Name, Child: make([]apiEntry, 0, len(children))}
 	for _, child := range children {
 		entry := apiEntry{
-			ID:    child.ID,
-			Title: child.Title,
-			IsDir: child.IsDir,
-			Track: child.Track,
+			ID:     child.ID,
+			Title:  child.Title,
+			Artist: child.Artist,
+			Album:  child.Album,
+			IsDir:  child.IsDir,
+			Track:  child.Track,
 		}
 		directory.Child = append(directory.Child, entry)
 	}
@@ -303,7 +317,11 @@ func (h *RESTHandler) getMusicDirectory(w http.ResponseWriter, r *http.Request, 
 }
 
 func (h *RESTHandler) search2(w http.ResponseWriter, r *http.Request, format string) {
-	response := apiResponse{Status: "ok", SearchResult: &searchResult2Response{Album: []apiEntry{}}}
+	response := apiResponse{Status: "ok", SearchResult: &searchResult2Response{
+		Artist: []apiArtist{},
+		Album:  []apiEntry{},
+		Song:   []apiEntry{},
+	}}
 	if h.scanner == nil {
 		h.writeResponse(w, format, response)
 		return
@@ -322,34 +340,100 @@ func (h *RESTHandler) search2(w http.ResponseWriter, r *http.Request, format str
 		}
 		folders = filterFolder(folders, id)
 	}
-	offset, err := optionalNonnegativeInt(query, "albumOffset", 0)
+	artistOffset, err := optionalNonnegativeInt(query, "artistOffset", 0)
 	if err != nil {
 		h.writeFailed(w, format, 10, err.Error())
 		return
 	}
-	limit, err := optionalNonnegativeInt(query, "albumCount", 20)
+	artistCount, err := optionalNonnegativeInt(query, "artistCount", 20)
 	if err != nil {
 		h.writeFailed(w, format, 10, err.Error())
 		return
 	}
-	if limit == 0 || limit > 500 {
-		limit = 20
+	albumOffset, err := optionalNonnegativeInt(query, "albumOffset", 0)
+	if err != nil {
+		h.writeFailed(w, format, 10, err.Error())
+		return
 	}
+	albumCount, err := optionalNonnegativeInt(query, "albumCount", 20)
+	if err != nil {
+		h.writeFailed(w, format, 10, err.Error())
+		return
+	}
+	songOffset, err := optionalNonnegativeInt(query, "songOffset", 0)
+	if err != nil {
+		h.writeFailed(w, format, 10, err.Error())
+		return
+	}
+	songCount, err := optionalNonnegativeInt(query, "songCount", 20)
+	if err != nil {
+		h.writeFailed(w, format, 10, err.Error())
+		return
+	}
+	artistCount = normalizeResultCount(artistCount)
+	albumCount = normalizeResultCount(albumCount)
+	songCount = normalizeResultCount(songCount)
 	for _, folder := range folders {
-		albums, err := h.scanner.SearchAlbums(r.Context(), folder.ID, query.Get("query"), offset, limit)
+		artists, err := h.scanner.SearchArtists(r.Context(), folder.ID, query.Get("query"), artistOffset, artistCount)
 		if err != nil {
-			h.internalError(w, "search library albums", err)
+			h.internalError(w, "search library authors", err)
+			return
+		}
+		for _, artist := range artists {
+			response.SearchResult.Artist = append(response.SearchResult.Artist, apiArtist{
+				ID:   artist.ID,
+				Name: artist.Name,
+			})
+		}
+		albums, err := h.scanner.SearchAlbums(r.Context(), folder.ID, query.Get("query"), albumOffset, albumCount)
+		if err != nil {
+			h.internalError(w, "search library books", err)
 			return
 		}
 		for _, album := range albums {
 			response.SearchResult.Album = append(response.SearchResult.Album, apiEntry{
-				ID:    album.ID,
-				Title: album.Title,
-				IsDir: true,
+				ID:     album.ID,
+				Title:  album.Title,
+				Artist: album.Artist,
+				Album:  album.Album,
+				IsDir:  true,
+			})
+		}
+		songs, err := h.scanner.SearchSongs(r.Context(), folder.ID, query.Get("query"), songOffset, songCount)
+		if err != nil {
+			h.internalError(w, "search library chapters", err)
+			return
+		}
+		for _, song := range songs {
+			response.SearchResult.Song = append(response.SearchResult.Song, apiEntry{
+				ID:     song.ID,
+				Title:  song.Title,
+				Artist: song.Artist,
+				Album:  song.Album,
+				IsDir:  false,
+				Track:  song.Track,
 			})
 		}
 	}
 	h.writeResponse(w, format, response)
+}
+
+func normalizeResultCount(count int) int {
+	if count > 500 {
+		return 500
+	}
+	return count
+}
+
+func childEntry(item library.Item) apiEntry {
+	return apiEntry{
+		ID:     item.ID,
+		Title:  item.Title,
+		Artist: item.Artist,
+		Album:  item.Album,
+		IsDir:  item.IsDir,
+		Track:  item.Track,
+	}
 }
 
 func (h *RESTHandler) writeScanStatus(w http.ResponseWriter, format string) {

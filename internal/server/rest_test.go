@@ -12,10 +12,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/ctdine/Booksonic-Go/internal/auth"
+	"github.com/ctdine/Booksonic-Go/internal/library"
 	"github.com/ctdine/Booksonic-Go/internal/store"
 	"github.com/ctdine/Booksonic-Go/internal/users"
 )
@@ -135,7 +137,87 @@ func TestPingRateLimitAndEndpointValidation(t *testing.T) {
 	}
 }
 
+func TestBrowseAndSearchCatalogEntries(t *testing.T) {
+	root := t.TempDir()
+	book := filepath.Join(root, "Alex Example", "The Quiet Voyage")
+	if err := os.MkdirAll(book, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(book, "01 - Chapter 1.mp3"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "Standalone Chapter.mp3"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	handler, _ := newTestHandlerWithLibrary(t, root)
+	indexResult := request(handler, http.MethodGet, "/rest/getIndexes?u=listener&p=test-password&f=json")
+	var indexesEnvelope responseEnvelope
+	if err := json.Unmarshal(indexResult.Body.Bytes(), &indexesEnvelope); err != nil {
+		t.Fatal(err)
+	}
+	if indexResult.Code != http.StatusOK || indexesEnvelope.Response.Indexes == nil {
+		t.Fatalf("getIndexes response: HTTP %d, %+v", indexResult.Code, indexesEnvelope.Response)
+	}
+	if len(indexesEnvelope.Response.Indexes.Index) != 1 ||
+		indexesEnvelope.Response.Indexes.Index[0].Artist[0].Name != "Alex Example" {
+		t.Fatalf("unexpected author indexes: %+v", indexesEnvelope.Response.Indexes.Index)
+	}
+	if len(indexesEnvelope.Response.Indexes.Child) != 1 ||
+		indexesEnvelope.Response.Indexes.Child[0].Title != "Standalone Chapter" {
+		t.Fatalf("unexpected root-level chapters: %+v", indexesEnvelope.Response.Indexes.Child)
+	}
+
+	for _, test := range []struct {
+		query string
+		check func(*testing.T, *searchResult2Response)
+	}{
+		{
+			query: "Alex",
+			check: func(t *testing.T, result *searchResult2Response) {
+				if len(result.Artist) != 1 || result.Artist[0].Name != "Alex Example" {
+					t.Fatalf("unexpected author search results: %+v", result.Artist)
+				}
+			},
+		},
+		{
+			query: "Voyage",
+			check: func(t *testing.T, result *searchResult2Response) {
+				if len(result.Album) != 1 || result.Album[0].Title != "The Quiet Voyage" {
+					t.Fatalf("unexpected book search results: %+v", result.Album)
+				}
+			},
+		},
+		{
+			query: "Chapter",
+			check: func(t *testing.T, result *searchResult2Response) {
+				if len(result.Song) != 2 {
+					t.Fatalf("unexpected chapter search results: %+v", result.Song)
+				}
+				if len(result.Album) != 0 {
+					t.Fatalf("loose chapters were treated as books: %+v", result.Album)
+				}
+			},
+		},
+	} {
+		target := "/rest/search2?u=listener&p=test-password&f=json&query=" + url.QueryEscape(test.query)
+		response := request(handler, http.MethodGet, target)
+		var envelope responseEnvelope
+		if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil {
+			t.Fatal(err)
+		}
+		if response.Code != http.StatusOK || envelope.Response.SearchResult == nil {
+			t.Fatalf("search2(%q): HTTP %d, %+v", test.query, response.Code, envelope.Response)
+		}
+		test.check(t, envelope.Response.SearchResult)
+	}
+}
+
 func newTestHandler(t *testing.T) (http.Handler, *auth.Authenticator) {
+	return newTestHandlerWithLibrary(t, "")
+}
+
+func newTestHandlerWithLibrary(t *testing.T, libraryRoot string) (http.Handler, *auth.Authenticator) {
 	t.Helper()
 	ctx := context.Background()
 	credentials, err := auth.NewCredentials(bytes.Repeat([]byte{7}, 32))
@@ -162,7 +244,17 @@ func newTestHandler(t *testing.T) (http.Handler, *auth.Authenticator) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler, err := NewRESTHandler(authenticator, nil, log.New(io.Discard, "", 0))
+	var scanner *library.Scanner
+	if libraryRoot != "" {
+		scanner, err = library.NewScanner(libraryRoot, database, log.New(io.Discard, "", 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := scanner.Scan(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handler, err := NewRESTHandler(authenticator, scanner, log.New(io.Discard, "", 0))
 	if err != nil {
 		t.Fatal(err)
 	}
