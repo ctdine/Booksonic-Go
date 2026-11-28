@@ -1,6 +1,6 @@
 services:
   booksonic-air:
-    image: lscr.io/linuxserver/booksonic-air:latest
+    image: lscr.io/linuxserver/booksonic-air:v2201.1.0-ls53
     environment:
       PUID: "${PUID:-1000}"
       PGID: "${PGID:-1000}"

@@ -22,4 +22,5 @@ passwords and other local settings. The test audio is silent and contains no
 real audiobook content.
 
 The old server image is [deprecated](https://docs.linuxserver.io/deprecated_images/docker-booksonic-air/)
-and no longer receives updates. It is for local comparison only.
+and no longer receives updates. Its `latest` tag is unavailable, so the setup
+uses a specific older release. It is for local comparison only.
