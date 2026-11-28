@@ -3,7 +3,8 @@
 - Language: Go. Database: SQLite. One Docker container.
 - Never change a test to make it pass. Ask me first.
 - Never build shell commands from text. Pass arguments as a list.
-- All file access must stay inside the library folder.
+- All audiobook file access must stay inside the library folder. The database
+  and server settings may use a separate writable data folder.
 - Never store passwords as plain text.
 - Only build features listed in SCOPE.md.
 - Small changes. One commit per change.
