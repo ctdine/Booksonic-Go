@@ -1,0 +1,166 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+
+	"github.com/ctdine/Booksonic-Go/internal/auth"
+	_ "github.com/mattn/go-sqlite3"
+)
+
+var (
+	ErrUserExists = errors.New("user already exists")
+	ErrLastAdmin  = errors.New("cannot delete the last administrator")
+)
+
+type SQLite struct {
+	db *sql.DB
+}
+
+func OpenSQLite(ctx context.Context, path string) (*SQLite, error) {
+	if path == "" {
+		return nil, errors.New("database path is required")
+	}
+	absolutePath, err := filepath.Abs(path)
+	if err != nil {
+		return nil, fmt.Errorf("resolve database path: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(absolutePath), 0700); err != nil {
+		return nil, fmt.Errorf("create database directory: %w", err)
+	}
+
+	dsn := (&url.URL{Scheme: "file", Path: filepath.ToSlash(absolutePath)}).String() +
+		"?_busy_timeout=5000&_foreign_keys=on&_journal_mode=WAL"
+	db, err := sql.Open("sqlite3", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open SQLite database: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+	if err := db.PingContext(ctx); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("connect to SQLite database: %w", err)
+	}
+	if _, err := db.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS users (
+			username TEXT PRIMARY KEY,
+			encrypted_password BLOB NOT NULL,
+			is_admin INTEGER NOT NULL CHECK (is_admin IN (0, 1)),
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)
+	`); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("create user table: %w", err)
+	}
+	if err := os.Chmod(absolutePath, 0600); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("protect SQLite database file: %w", err)
+	}
+	return &SQLite{db: db}, nil
+}
+
+func (s *SQLite) Close() error {
+	if err := s.db.Close(); err != nil {
+		return fmt.Errorf("close SQLite database: %w", err)
+	}
+	return nil
+}
+
+func (s *SQLite) FindUser(ctx context.Context, username string) (auth.User, error) {
+	var user auth.User
+	var admin int
+	err := s.db.QueryRowContext(ctx,
+		"SELECT username, encrypted_password, is_admin FROM users WHERE username = ?",
+		username,
+	).Scan(&user.Username, &user.EncryptedPassword, &admin)
+	if errors.Is(err, sql.ErrNoRows) {
+		return auth.User{}, auth.ErrUserNotFound
+	}
+	if err != nil {
+		return auth.User{}, fmt.Errorf("query user: %w", err)
+	}
+	user.Admin = admin == 1
+	return user, nil
+}
+
+func (s *SQLite) CreateUser(ctx context.Context, user auth.User) error {
+	admin := 0
+	if user.Admin {
+		admin = 1
+	}
+	result, err := s.db.ExecContext(ctx,
+		"INSERT INTO users (username, encrypted_password, is_admin) VALUES (?, ?, ?) ON CONFLICT(username) DO NOTHING",
+		user.Username, user.EncryptedPassword, admin,
+	)
+	if err != nil {
+		return fmt.Errorf("create user: %w", err)
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("check user creation: %w", err)
+	}
+	if rows == 0 {
+		return ErrUserExists
+	}
+	return nil
+}
+
+func (s *SQLite) ListUsers(ctx context.Context) ([]auth.User, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT username, is_admin FROM users ORDER BY username")
+	if err != nil {
+		return nil, fmt.Errorf("list users: %w", err)
+	}
+	defer rows.Close()
+
+	users := make([]auth.User, 0)
+	for rows.Next() {
+		var user auth.User
+		var admin int
+		if err := rows.Scan(&user.Username, &admin); err != nil {
+			return nil, fmt.Errorf("read user: %w", err)
+		}
+		user.Admin = admin == 1
+		users = append(users, user)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate users: %w", err)
+	}
+	return users, nil
+}
+
+func (s *SQLite) DeleteUser(ctx context.Context, username string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin user deletion: %w", err)
+	}
+	defer tx.Rollback()
+
+	var admin int
+	err = tx.QueryRowContext(ctx, "SELECT is_admin FROM users WHERE username = ?", username).Scan(&admin)
+	if errors.Is(err, sql.ErrNoRows) {
+		return auth.ErrUserNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("find user to delete: %w", err)
+	}
+	if admin == 1 {
+		var admins int
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM users WHERE is_admin = 1").Scan(&admins); err != nil {
+			return fmt.Errorf("count administrators: %w", err)
+		}
+		if admins <= 1 {
+			return ErrLastAdmin
+		}
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM users WHERE username = ?", username); err != nil {
+		return fmt.Errorf("delete user: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit user deletion: %w", err)
+	}
+	return nil
+}
