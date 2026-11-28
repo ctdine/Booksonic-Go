@@ -1,0 +1,11 @@
+{
+   "subsonic-response" : {
+      "status" : "failed",
+      "version" : "1.15.0",
+      "booksonic" : "true",
+      "error" : {
+         "code" : 70,
+         "message" : "Song not found."
+      }
+   }
+}

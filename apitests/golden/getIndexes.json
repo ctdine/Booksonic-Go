@@ -1,0 +1,30 @@
+{
+   "subsonic-response" : {
+      "status" : "ok",
+      "version" : "1.15.0",
+      "booksonic" : "true",
+      "indexes" : {
+         "lastModified" : 1795880022322,
+         "ignoredArticles" : "The El La Los Las Le Les",
+         "index" : [ {
+            "name" : "A",
+            "artist" : [ {
+               "id" : "2",
+               "name" : "Alex Example"
+            } ]
+         }, {
+            "name" : "B",
+            "artist" : [ {
+               "id" : "3",
+               "name" : "Bailey Example"
+            } ]
+         }, {
+            "name" : "C",
+            "artist" : [ {
+               "id" : "1",
+               "name" : "Casey Example"
+            } ]
+         } ]
+      }
+   }
+}

@@ -1,0 +1,20 @@
+{
+   "subsonic-response" : {
+      "status" : "ok",
+      "version" : "1.15.0",
+      "booksonic" : "true",
+      "searchResult2" : {
+         "album" : [ {
+            "id" : "8",
+            "parent" : "2",
+            "isDir" : true,
+            "title" : "The Quiet Voyage",
+            "album" : "The Quiet Voyage",
+            "artist" : "Alex Example",
+            "coverArt" : "8",
+            "playCount" : 4,
+            "created" : "2026-11-28T15:07:08.721Z"
+         } ]
+      }
+   }
+}

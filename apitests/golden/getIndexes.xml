@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<subsonic-response xmlns="http://subsonic.org/restapi" status="ok" version="1.15.0" booksonic="true">
+   <indexes lastModified="1795880022322" ignoredArticles="The El La Los Las Le Les">
+      <index name="A">
+         <artist id="2" name="Alex Example"/>
+      </index>
+      <index name="B">
+         <artist id="3" name="Bailey Example"/>
+      </index>
+      <index name="C">
+         <artist id="1" name="Casey Example"/>
+      </index>
+   </indexes>
+</subsonic-response>

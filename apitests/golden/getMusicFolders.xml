@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<subsonic-response xmlns="http://subsonic.org/restapi" status="ok" version="1.15.0" booksonic="true">
+   <musicFolders>
+      <musicFolder id="0" name="Music"/>
+   </musicFolders>
+</subsonic-response>
