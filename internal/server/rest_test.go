@@ -162,7 +162,7 @@ func newTestHandler(t *testing.T) (http.Handler, *auth.Authenticator) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler, err := NewRESTHandler(authenticator, log.New(io.Discard, "", 0))
+	handler, err := NewRESTHandler(authenticator, nil, log.New(io.Discard, "", 0))
 	if err != nil {
 		t.Fatal(err)
 	}

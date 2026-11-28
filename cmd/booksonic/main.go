@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/ctdine/Booksonic-Go/internal/auth"
+	"github.com/ctdine/Booksonic-Go/internal/library"
 	"github.com/ctdine/Booksonic-Go/internal/server"
 	"github.com/ctdine/Booksonic-Go/internal/store"
 	"github.com/ctdine/Booksonic-Go/internal/users"
@@ -62,7 +63,14 @@ func serve() error {
 	if err != nil {
 		return fmt.Errorf("configure login: %w", err)
 	}
-	handler, err := server.NewRESTHandler(authenticator, log.Default())
+	var scanner *library.Scanner
+	if libraryDir := os.Getenv("BOOKSONIC_LIBRARY_DIR"); libraryDir != "" {
+		scanner, err = library.NewScanner(libraryDir, database, log.Default())
+		if err != nil {
+			return fmt.Errorf("configure audiobook library: %w", err)
+		}
+	}
+	handler, err := server.NewRESTHandler(authenticator, scanner, log.Default())
 	if err != nil {
 		return fmt.Errorf("configure REST API: %w", err)
 	}

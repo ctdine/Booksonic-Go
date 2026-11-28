@@ -1,7 +1,7 @@
-# Go server login and users
+# Go server login, users, and library scan
 
-This first Go server phase provides Subsonic login checks and local user
-management. Audiobook browsing and playback are not connected yet.
+The Go server provides Subsonic login checks, local user management, library
+scanning, browsing, and album search. Playback is not connected yet.
 
 ## Set up the server
 
@@ -17,7 +17,9 @@ every time it starts; changing or losing it makes existing encrypted
 passwords unreadable. Do not put the key in this file or commit it.
 
 The server listens on port `4041` by default. Set `BOOKSONIC_ADDR` to change
-the listen address.
+the listen address. Set `BOOKSONIC_LIBRARY_DIR` to the audiobook folder the
+server should scan. For local API tests, this can point to
+`./testdata/library`.
 
 ## Add and manage users
 
@@ -38,13 +40,16 @@ administrator cannot be removed.
 
 Start the server with `go run ./cmd/booksonic serve`. The login endpoint
 supports Subsonic plain-password and token authentication in XML and JSON.
-Plain-password login sends the password over the connection, so use HTTPS
-when connecting through a network.
+The library scan reads supported audio files from the configured folder and
+saves the folder tree and audio tags in SQLite. It skips hidden entries and
+symbolic links. Plain-password login sends the password over the connection,
+so use HTTPS when connecting through a network.
 
 ## Check login with the API tests
 
-Start the Go server, then set `BOOKSONIC_USER` and `BOOKSONIC_PASSWORD` for a
-test account and run `make apitest-new`. This runs only the authentication
-test against `http://localhost:4041`; it does not run the old server or modify
-the API test files. The full `make apitest` target remains for later, once
-library and playback endpoints are implemented.
+Start the Go server with `BOOKSONIC_LIBRARY_DIR` set, then set `BOOKSONIC_USER`
+and `BOOKSONIC_PASSWORD` for an administrator test account and run
+`make apitest-new`. It checks login, scanning, folder browsing, and search
+against `http://localhost:4041`; it does not run the old server or modify the
+API test files. The full `make apitest` target remains for later, once playback
+and other endpoints are implemented.

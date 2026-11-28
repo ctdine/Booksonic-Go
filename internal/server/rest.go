@@ -8,13 +8,18 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
+	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/ctdine/Booksonic-Go/internal/auth"
+	"github.com/ctdine/Booksonic-Go/internal/library"
 )
 
 type RESTHandler struct {
 	authenticator *auth.Authenticator
+	scanner       *library.Scanner
 	logger        *log.Logger
 }
 
@@ -23,12 +28,17 @@ type responseEnvelope struct {
 }
 
 type apiResponse struct {
-	XMLName       xml.Name  `json:"-" xml:"subsonic-response"`
-	Status        string    `json:"status" xml:"status,attr"`
-	Version       string    `json:"version" xml:"version,attr"`
-	Type          string    `json:"type" xml:"type,attr"`
-	ServerVersion string    `json:"serverVersion" xml:"serverVersion,attr"`
-	Error         *apiError `json:"error,omitempty" xml:"error,omitempty"`
+	XMLName       xml.Name               `json:"-" xml:"subsonic-response"`
+	Status        string                 `json:"status" xml:"status,attr"`
+	Version       string                 `json:"version" xml:"version,attr"`
+	Type          string                 `json:"type" xml:"type,attr"`
+	ServerVersion string                 `json:"serverVersion" xml:"serverVersion,attr"`
+	Error         *apiError              `json:"error,omitempty" xml:"error,omitempty"`
+	MusicFolders  *musicFoldersResponse  `json:"musicFolders,omitempty" xml:"musicFolders,omitempty"`
+	Indexes       *indexesResponse       `json:"indexes,omitempty" xml:"indexes,omitempty"`
+	Directory     *directoryResponse     `json:"directory,omitempty" xml:"directory,omitempty"`
+	SearchResult  *searchResult2Response `json:"searchResult2,omitempty" xml:"searchResult2,omitempty"`
+	ScanStatus    *scanStatusResponse    `json:"scanStatus,omitempty" xml:"scanStatus,omitempty"`
 }
 
 type apiError struct {
@@ -36,19 +46,56 @@ type apiError struct {
 	Message string `json:"message" xml:"message,attr"`
 }
 
-func NewRESTHandler(authenticator *auth.Authenticator, logger *log.Logger) (*RESTHandler, error) {
+type apiEntry struct {
+	ID    int64  `json:"id" xml:"id,attr"`
+	Name  string `json:"name,omitempty" xml:"name,attr,omitempty"`
+	Title string `json:"title,omitempty" xml:"title,attr,omitempty"`
+	IsDir bool   `json:"isDir,omitempty" xml:"isDir,attr,omitempty"`
+	Track *int   `json:"track,omitempty" xml:"track,attr,omitempty"`
+}
+
+type musicFoldersResponse struct {
+	MusicFolder []apiEntry `json:"musicFolder" xml:"musicFolder"`
+}
+
+type indexesResponse struct {
+	Index []indexResponse `json:"index" xml:"index"`
+}
+
+type indexResponse struct {
+	Name   string     `json:"name" xml:"name,attr"`
+	Artist []apiEntry `json:"artist,omitempty" xml:"artist,omitempty"`
+}
+
+type directoryResponse struct {
+	ID    int64      `json:"id" xml:"id,attr"`
+	Name  string     `json:"name" xml:"name,attr"`
+	Child []apiEntry `json:"child" xml:"child"`
+}
+
+type searchResult2Response struct {
+	Album []apiEntry `json:"album,omitempty" xml:"album,omitempty"`
+}
+
+type scanStatusResponse struct {
+	Scanning bool   `json:"scanning" xml:"scanning,attr"`
+	Count    int    `json:"count,omitempty" xml:"count,attr,omitempty"`
+	Error    string `json:"error,omitempty" xml:"error,attr,omitempty"`
+}
+
+func NewRESTHandler(authenticator *auth.Authenticator, scanner *library.Scanner, logger *log.Logger) (*RESTHandler, error) {
 	if authenticator == nil {
 		return nil, errors.New("authenticator is required")
 	}
 	if logger == nil {
 		logger = log.Default()
 	}
-	return &RESTHandler{authenticator: authenticator, logger: logger}, nil
+	return &RESTHandler{authenticator: authenticator, scanner: scanner, logger: logger}, nil
 }
 
 func (h *RESTHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	path := strings.TrimSuffix(r.URL.Path, ".view")
-	if path != "/rest/ping" && !strings.HasSuffix(path, "/rest/ping") {
+	endpoint, ok := restEndpoint(r.URL.Path)
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
@@ -68,27 +115,72 @@ func (h *RESTHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	query := r.URL.Query()
-	_, err := h.authenticator.Authenticate(r.Context(), clientAddress(r.RemoteAddr), query.Get("u"), auth.Login{
+	user, err := h.authenticator.Authenticate(r.Context(), clientAddress(r.RemoteAddr), query.Get("u"), auth.Login{
 		Password: query.Get("p"),
 		Token:    query.Get("t"),
 		Salt:     query.Get("s"),
 	})
 	switch {
 	case err == nil:
-		h.writeResponse(w, format, apiResponse{Status: "ok"})
 	case errors.Is(err, auth.ErrInvalidCredentials):
-		h.writeResponse(w, format, apiResponse{
-			Status: "failed",
-			Error:  &apiError{Code: 40, Message: "Wrong username or password"},
-		})
+		h.writeFailed(w, format, 40, "Wrong username or password")
+		return
 	case errors.Is(err, auth.ErrRateLimited):
-		h.writeResponse(w, format, apiResponse{
-			Status: "failed",
-			Error:  &apiError{Code: 40, Message: "Too many failed login attempts"},
-		})
+		h.writeFailed(w, format, 40, "Too many failed login attempts")
+		return
 	default:
 		h.logger.Printf("authenticate Subsonic request: %v", err)
 		http.Error(w, "authentication service unavailable", http.StatusInternalServerError)
+		return
+	}
+
+	switch endpoint {
+	case "ping":
+		h.writeResponse(w, format, apiResponse{Status: "ok"})
+	case "getMusicFolders":
+		h.getMusicFolders(w, r, format)
+	case "getIndexes":
+		h.getIndexes(w, r, format)
+	case "getMusicDirectory":
+		h.getMusicDirectory(w, r, format)
+	case "search2":
+		h.search2(w, r, format)
+	case "startScan":
+		if !user.Admin {
+			h.writeFailed(w, format, 50, "Not authorized to start a library scan")
+			return
+		}
+		if h.scanner == nil {
+			h.writeFailed(w, format, 0, "Library folder is not configured")
+			return
+		}
+		if err := h.scanner.Start(); err != nil {
+			h.internalError(w, "start library scan", err)
+			return
+		}
+		h.writeScanStatus(w, format)
+	case "getScanStatus":
+		h.writeScanStatus(w, format)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func restEndpoint(path string) (string, bool) {
+	path = strings.TrimSuffix(path, ".view")
+	index := strings.LastIndex(path, "/rest/")
+	if index < 0 {
+		return "", false
+	}
+	endpoint := path[index+len("/rest/"):]
+	if endpoint == "" || strings.Contains(endpoint, "/") {
+		return "", false
+	}
+	switch endpoint {
+	case "ping", "getMusicFolders", "getIndexes", "getMusicDirectory", "search2", "startScan", "getScanStatus":
+		return endpoint, true
+	default:
+		return "", false
 	}
 }
 
@@ -100,6 +192,194 @@ func clientAddress(remoteAddress string) string {
 	return remoteAddress
 }
 
+func (h *RESTHandler) getMusicFolders(w http.ResponseWriter, r *http.Request, format string) {
+	response := apiResponse{Status: "ok", MusicFolders: &musicFoldersResponse{MusicFolder: []apiEntry{}}}
+	if h.scanner == nil {
+		h.writeResponse(w, format, response)
+		return
+	}
+	folders, err := h.scanner.Libraries(r.Context())
+	if err != nil {
+		h.internalError(w, "list library folders", err)
+		return
+	}
+	for _, folder := range folders {
+		response.MusicFolders.MusicFolder = append(response.MusicFolders.MusicFolder, apiEntry{
+			ID:   folder.ID,
+			Name: folder.Name,
+		})
+	}
+	h.writeResponse(w, format, response)
+}
+
+func (h *RESTHandler) getIndexes(w http.ResponseWriter, r *http.Request, format string) {
+	response := apiResponse{Status: "ok", Indexes: &indexesResponse{Index: []indexResponse{}}}
+	if h.scanner == nil {
+		h.writeResponse(w, format, response)
+		return
+	}
+	folders, err := h.scanner.Libraries(r.Context())
+	if err != nil {
+		h.internalError(w, "list library folders for indexes", err)
+		return
+	}
+	if value := r.URL.Query().Get("musicFolderId"); value != "" {
+		id, err := strconv.ParseInt(value, 10, 64)
+		if err != nil {
+			h.writeFailed(w, format, 10, "Invalid musicFolderId")
+			return
+		}
+		folders = filterFolder(folders, id)
+	}
+
+	grouped := make(map[string][]apiEntry)
+	for _, folder := range folders {
+		children, err := h.scanner.Children(r.Context(), folder.ID)
+		if err != nil {
+			h.internalError(w, "read library index", err)
+			return
+		}
+		for _, child := range children {
+			if child.IsDir {
+				group := library.IndexGroup(child.Name)
+				grouped[group] = append(grouped[group], apiEntry{
+					ID:    child.ID,
+					Name:  child.Name,
+					Title: child.Name,
+					IsDir: true,
+				})
+			}
+		}
+	}
+	groups := make([]string, 0, len(grouped))
+	for group := range grouped {
+		groups = append(groups, group)
+	}
+	sort.Strings(groups)
+	for _, group := range groups {
+		response.Indexes.Index = append(response.Indexes.Index, indexResponse{
+			Name:   group,
+			Artist: grouped[group],
+		})
+	}
+	h.writeResponse(w, format, response)
+}
+
+func (h *RESTHandler) getMusicDirectory(w http.ResponseWriter, r *http.Request, format string) {
+	id, err := requiredID(r.URL.Query(), "id")
+	if err != nil {
+		h.writeFailed(w, format, 10, err.Error())
+		return
+	}
+	if h.scanner == nil {
+		h.writeFailed(w, format, 70, "Directory not found")
+		return
+	}
+	item, err := h.scanner.ItemByID(r.Context(), id)
+	if errors.Is(err, library.ErrItemNotFound) || (err == nil && !item.IsDir) {
+		h.writeFailed(w, format, 70, "Directory not found")
+		return
+	}
+	if err != nil {
+		h.internalError(w, "read library directory", err)
+		return
+	}
+	children, err := h.scanner.Children(r.Context(), item.ID)
+	if err != nil {
+		h.internalError(w, "read library directory children", err)
+		return
+	}
+	directory := &directoryResponse{ID: item.ID, Name: item.Name, Child: make([]apiEntry, 0, len(children))}
+	for _, child := range children {
+		entry := apiEntry{
+			ID:    child.ID,
+			Title: child.Title,
+			IsDir: child.IsDir,
+			Track: child.Track,
+		}
+		directory.Child = append(directory.Child, entry)
+	}
+	h.writeResponse(w, format, apiResponse{Status: "ok", Directory: directory})
+}
+
+func (h *RESTHandler) search2(w http.ResponseWriter, r *http.Request, format string) {
+	response := apiResponse{Status: "ok", SearchResult: &searchResult2Response{Album: []apiEntry{}}}
+	if h.scanner == nil {
+		h.writeResponse(w, format, response)
+		return
+	}
+	folders, err := h.scanner.Libraries(r.Context())
+	if err != nil {
+		h.internalError(w, "list libraries for search", err)
+		return
+	}
+	query := r.URL.Query()
+	if value := query.Get("musicFolderId"); value != "" {
+		id, err := strconv.ParseInt(value, 10, 64)
+		if err != nil {
+			h.writeFailed(w, format, 10, "Invalid musicFolderId")
+			return
+		}
+		folders = filterFolder(folders, id)
+	}
+	offset, err := optionalNonnegativeInt(query, "albumOffset", 0)
+	if err != nil {
+		h.writeFailed(w, format, 10, err.Error())
+		return
+	}
+	limit, err := optionalNonnegativeInt(query, "albumCount", 20)
+	if err != nil {
+		h.writeFailed(w, format, 10, err.Error())
+		return
+	}
+	if limit == 0 || limit > 500 {
+		limit = 20
+	}
+	for _, folder := range folders {
+		albums, err := h.scanner.SearchAlbums(r.Context(), folder.ID, query.Get("query"), offset, limit)
+		if err != nil {
+			h.internalError(w, "search library albums", err)
+			return
+		}
+		for _, album := range albums {
+			response.SearchResult.Album = append(response.SearchResult.Album, apiEntry{
+				ID:    album.ID,
+				Title: album.Title,
+				IsDir: true,
+			})
+		}
+	}
+	h.writeResponse(w, format, response)
+}
+
+func (h *RESTHandler) writeScanStatus(w http.ResponseWriter, format string) {
+	status := library.Status{}
+	if h.scanner != nil {
+		status = h.scanner.Status()
+	}
+	response := apiResponse{
+		Status: "ok",
+		ScanStatus: &scanStatusResponse{
+			Scanning: status.Scanning,
+			Count:    status.Count,
+			Error:    status.Error,
+		},
+	}
+	h.writeResponse(w, format, response)
+}
+
+func (h *RESTHandler) writeFailed(w http.ResponseWriter, format string, code int, message string) {
+	h.writeResponse(w, format, apiResponse{
+		Status: "failed",
+		Error:  &apiError{Code: code, Message: message},
+	})
+}
+
+func (h *RESTHandler) internalError(w http.ResponseWriter, operation string, err error) {
+	h.logger.Printf("%s: %v", operation, err)
+	http.Error(w, "library service unavailable", http.StatusInternalServerError)
+}
+
 func (h *RESTHandler) writeResponse(w http.ResponseWriter, format string, response apiResponse) {
 	response.Version = "1.15.0"
 	response.Type = "booksonic-go"
@@ -107,15 +387,50 @@ func (h *RESTHandler) writeResponse(w http.ResponseWriter, format string, respon
 	w.Header().Set("Content-Type", "application/"+format+"; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 
-	envelope := responseEnvelope{Response: response}
 	var err error
 	if format == "json" {
-		err = json.NewEncoder(w).Encode(envelope)
+		err = json.NewEncoder(w).Encode(responseEnvelope{Response: response})
 	} else {
-		_, _ = fmt.Fprint(w, xml.Header)
+		if _, writeErr := fmt.Fprint(w, xml.Header); writeErr != nil {
+			h.logger.Printf("write Subsonic XML header: %v", writeErr)
+			return
+		}
 		err = xml.NewEncoder(w).Encode(response)
 	}
 	if err != nil {
 		h.logger.Printf("write Subsonic response: %v", err)
 	}
+}
+
+func requiredID(query url.Values, key string) (int64, error) {
+	value := query.Get(key)
+	if value == "" {
+		return 0, fmt.Errorf("Missing required parameter: %s", key)
+	}
+	id, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("Invalid %s", key)
+	}
+	return id, nil
+}
+
+func optionalNonnegativeInt(query url.Values, key string, fallback int) (int, error) {
+	value := query.Get(key)
+	if value == "" {
+		return fallback, nil
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil || parsed < 0 {
+		return 0, fmt.Errorf("Invalid %s", key)
+	}
+	return parsed, nil
+}
+
+func filterFolder(folders []library.Item, id int64) []library.Item {
+	for _, folder := range folders {
+		if folder.ID == id {
+			return []library.Item{folder}
+		}
+	}
+	return []library.Item{}
 }
