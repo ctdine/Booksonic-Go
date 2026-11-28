@@ -1,0 +1,48 @@
+# Go server login and users
+
+This first Go server phase provides Subsonic login checks and local user
+management. Audiobook browsing and playback are not connected yet.
+
+## Set up the server
+
+The server stores its database in `BOOKSONIC_DATA_DIR` (default: `./data`).
+This must be a writable data location, separate from the audiobook library.
+
+Generate a secure key with `openssl rand -hex 32`, then set
+`BOOKSONIC_CREDENTIAL_KEY` to that 64-character hexadecimal value. Keep it
+outside the repository and back it up securely. The server needs the same key
+every time it starts; changing or losing it makes existing encrypted
+passwords unreadable. Do not put the key in this file or commit it.
+
+The server listens on port `4041` by default. Set `BOOKSONIC_ADDR` to change
+the listen address.
+
+## Add and manage users
+
+Add the first account as an administrator. The command reads the password from
+standard input, so it is not included in the command arguments:
+
+```sh
+read -r -s -p "Administrator password: " BOOKSONIC_USER_PASSWORD
+printf '\n'
+printf '%s\n' "$BOOKSONIC_USER_PASSWORD" | go run ./cmd/booksonic user add --username admin --admin
+unset BOOKSONIC_USER_PASSWORD
+```
+
+Add regular accounts the same way, without the `--admin` option. List accounts
+with `go run ./cmd/booksonic user list`. Remove an account with
+`go run ./cmd/booksonic user remove --username NAME --confirm`. The last
+administrator cannot be removed.
+
+Start the server with `go run ./cmd/booksonic serve`. The login endpoint
+supports Subsonic plain-password and token authentication in XML and JSON.
+Plain-password login sends the password over the connection, so use HTTPS
+when connecting through a network.
+
+## Check login with the API tests
+
+Start the Go server, then set `BOOKSONIC_USER` and `BOOKSONIC_PASSWORD` for a
+test account and run `make apitest-new`. This runs only the authentication
+test against `http://localhost:4041`; it does not run the old server or modify
+the API test files. The full `make apitest` target remains for later, once
+library and playback endpoints are implemented.

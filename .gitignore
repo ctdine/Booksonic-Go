@@ -112,6 +112,7 @@ local.properties
 
 # Local Booksonic-Air test configuration and database
 /testdata/air-config/
+/data/
 
 # m2e-code-quality Eclipse IDE plugin temporary configuration files for Eclipse CS Checkstyle / PMD / SpotBugs Plug-Ins
 .checkstyle
