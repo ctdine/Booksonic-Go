@@ -1,10 +1,15 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
 	"log"
 	"net"
 	"net/http"
@@ -47,13 +52,14 @@ type apiError struct {
 }
 
 type apiEntry struct {
-	ID     int64  `json:"id" xml:"id,attr"`
-	Name   string `json:"name,omitempty" xml:"name,attr,omitempty"`
-	Title  string `json:"title,omitempty" xml:"title,attr,omitempty"`
-	Artist string `json:"artist,omitempty" xml:"artist,attr,omitempty"`
-	Album  string `json:"album,omitempty" xml:"album,attr,omitempty"`
-	IsDir  bool   `json:"isDir" xml:"isDir,attr"`
-	Track  *int   `json:"track,omitempty" xml:"track,attr,omitempty"`
+	ID       int64  `json:"id" xml:"id,attr"`
+	Name     string `json:"name,omitempty" xml:"name,attr,omitempty"`
+	Title    string `json:"title,omitempty" xml:"title,attr,omitempty"`
+	Artist   string `json:"artist,omitempty" xml:"artist,attr,omitempty"`
+	Album    string `json:"album,omitempty" xml:"album,attr,omitempty"`
+	CoverArt string `json:"coverArt,omitempty" xml:"coverArt,attr,omitempty"`
+	IsDir    bool   `json:"isDir" xml:"isDir,attr"`
+	Track    *int   `json:"track,omitempty" xml:"track,attr,omitempty"`
 }
 
 type apiArtist struct {
@@ -160,6 +166,8 @@ func (h *RESTHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.getMusicDirectory(w, r, format)
 	case "search2":
 		h.search2(w, r, format)
+	case "getCoverArt":
+		h.getCoverArt(w, r)
 	case "startScan":
 		if !user.Admin {
 			h.writeFailed(w, format, 50, "Not authorized to start a library scan")
@@ -192,7 +200,7 @@ func restEndpoint(path string) (string, bool) {
 		return "", false
 	}
 	switch endpoint {
-	case "ping", "getMusicFolders", "getIndexes", "getMusicDirectory", "search2", "startScan", "getScanStatus":
+	case "ping", "getMusicFolders", "getIndexes", "getMusicDirectory", "search2", "getCoverArt", "startScan", "getScanStatus":
 		return endpoint, true
 	default:
 		return "", false
@@ -256,7 +264,12 @@ func (h *RESTHandler) getIndexes(w http.ResponseWriter, r *http.Request, format 
 		}
 		for _, child := range children {
 			if !child.IsDir {
-				response.Indexes.Child = append(response.Indexes.Child, childEntry(child))
+				entry, err := h.childEntry(r.Context(), child)
+				if err != nil {
+					h.internalError(w, "find cover art for library entry", err)
+					return
+				}
+				response.Indexes.Child = append(response.Indexes.Child, entry)
 				continue
 			}
 			group := library.IndexGroup(child.Name)
@@ -303,13 +316,10 @@ func (h *RESTHandler) getMusicDirectory(w http.ResponseWriter, r *http.Request, 
 	}
 	directory := &directoryResponse{ID: item.ID, Name: item.Name, Child: make([]apiEntry, 0, len(children))}
 	for _, child := range children {
-		entry := apiEntry{
-			ID:     child.ID,
-			Title:  child.Title,
-			Artist: child.Artist,
-			Album:  child.Album,
-			IsDir:  child.IsDir,
-			Track:  child.Track,
+		entry, err := h.childEntry(r.Context(), child)
+		if err != nil {
+			h.internalError(w, "find cover art for directory entry", err)
+			return
 		}
 		directory.Child = append(directory.Child, entry)
 	}
@@ -391,13 +401,12 @@ func (h *RESTHandler) search2(w http.ResponseWriter, r *http.Request, format str
 			return
 		}
 		for _, album := range albums {
-			response.SearchResult.Album = append(response.SearchResult.Album, apiEntry{
-				ID:     album.ID,
-				Title:  album.Title,
-				Artist: album.Artist,
-				Album:  album.Album,
-				IsDir:  true,
-			})
+			entry, err := h.childEntry(r.Context(), album)
+			if err != nil {
+				h.internalError(w, "find cover art for search result", err)
+				return
+			}
+			response.SearchResult.Album = append(response.SearchResult.Album, entry)
 		}
 		songs, err := h.scanner.SearchSongs(r.Context(), folder.ID, query.Get("query"), songOffset, songCount)
 		if err != nil {
@@ -405,14 +414,12 @@ func (h *RESTHandler) search2(w http.ResponseWriter, r *http.Request, format str
 			return
 		}
 		for _, song := range songs {
-			response.SearchResult.Song = append(response.SearchResult.Song, apiEntry{
-				ID:     song.ID,
-				Title:  song.Title,
-				Artist: song.Artist,
-				Album:  song.Album,
-				IsDir:  false,
-				Track:  song.Track,
-			})
+			entry, err := h.childEntry(r.Context(), song)
+			if err != nil {
+				h.internalError(w, "find cover art for chapter search result", err)
+				return
+			}
+			response.SearchResult.Song = append(response.SearchResult.Song, entry)
 		}
 	}
 	h.writeResponse(w, format, response)
@@ -425,14 +432,70 @@ func normalizeResultCount(count int) int {
 	return count
 }
 
-func childEntry(item library.Item) apiEntry {
-	return apiEntry{
+func (h *RESTHandler) childEntry(ctx context.Context, item library.Item) (apiEntry, error) {
+	entry := apiEntry{
 		ID:     item.ID,
 		Title:  item.Title,
 		Artist: item.Artist,
 		Album:  item.Album,
 		IsDir:  item.IsDir,
 		Track:  item.Track,
+	}
+	if h.scanner == nil {
+		return entry, nil
+	}
+	hasCoverArt, err := h.scanner.HasCoverArt(ctx, item.ID)
+	if err != nil {
+		return apiEntry{}, err
+	}
+	if hasCoverArt {
+		entry.CoverArt = strconv.FormatInt(item.ID, 10)
+	}
+	return entry, nil
+}
+
+func (h *RESTHandler) getCoverArt(w http.ResponseWriter, r *http.Request) {
+	id, err := requiredID(r.URL.Query(), "id")
+	if err != nil || h.scanner == nil {
+		h.writeFallbackCover(w)
+		return
+	}
+	file, contentType, err := h.scanner.OpenCoverArt(r.Context(), id)
+	if errors.Is(err, library.ErrItemNotFound) || errors.Is(err, library.ErrCoverArtNotFound) {
+		h.writeFallbackCover(w)
+		return
+	}
+	if err != nil {
+		h.logger.Printf("open requested cover art: %v", err)
+		http.Error(w, "cover art unavailable", http.StatusInternalServerError)
+		return
+	}
+	defer func() {
+		if err := file.Close(); err != nil {
+			h.logger.Printf("close requested cover art: %v", err)
+		}
+	}()
+	info, err := file.Stat()
+	if err != nil {
+		h.logger.Printf("inspect requested cover art: %v", err)
+		http.Error(w, "cover art unavailable", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	http.ServeContent(w, r, info.Name(), info.ModTime(), file)
+}
+
+func (h *RESTHandler) writeFallbackCover(w http.ResponseWriter) {
+	const size = 256
+	canvas := image.NewRGBA(image.Rect(0, 0, size, size))
+	draw.Draw(canvas, canvas.Bounds(), &image.Uniform{C: color.RGBA{R: 36, G: 52, B: 72, A: 255}}, image.Point{}, draw.Src)
+	draw.Draw(canvas, image.Rect(58, 34, 202, 222), &image.Uniform{C: color.RGBA{R: 231, G: 188, B: 112, A: 255}}, image.Point{}, draw.Src)
+	draw.Draw(canvas, image.Rect(72, 34, 87, 222), &image.Uniform{C: color.RGBA{R: 190, G: 139, B: 69, A: 255}}, image.Point{}, draw.Src)
+	draw.Draw(canvas, image.Rect(108, 88, 180, 96), &image.Uniform{C: color.RGBA{R: 83, G: 69, B: 60, A: 255}}, image.Point{}, draw.Src)
+	draw.Draw(canvas, image.Rect(108, 108, 174, 114), &image.Uniform{C: color.RGBA{R: 83, G: 69, B: 60, A: 255}}, image.Point{}, draw.Src)
+	w.Header().Set("Content-Type", "image/png")
+	if err := png.Encode(w, canvas); err != nil {
+		h.logger.Printf("write fallback cover art: %v", err)
 	}
 }
 

@@ -43,8 +43,10 @@ Start the server with `go run ./cmd/booksonic serve`. The login endpoint
 supports Subsonic plain-password and token authentication in XML and JSON.
 The library scan reads supported audio files from the configured folder and
 saves the folder tree and audio tags in SQLite. It skips hidden entries and
-symbolic links. Plain-password login sends the password over the connection,
-so use HTTPS when connecting through a network.
+symbolic links. Book artwork is served from image files in the book's folder
+or its parent folder (for example, `cover.jpg`); a generic image is returned
+when no artwork is available. Plain-password login sends the password over
+the connection, so use HTTPS when connecting through a network.
 
 ## Check login and browsing with the API tests
 

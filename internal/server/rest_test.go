@@ -7,6 +7,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
+	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
 	"io"
 	"log"
 	"net/http"
@@ -210,6 +214,101 @@ func TestBrowseAndSearchCatalogEntries(t *testing.T) {
 			t.Fatalf("search2(%q): HTTP %d, %+v", test.query, response.Code, envelope.Response)
 		}
 		test.check(t, envelope.Response.SearchResult)
+	}
+}
+
+func TestCoverArtIsListedAndServedFromLibrary(t *testing.T) {
+	root := t.TempDir()
+	book := filepath.Join(root, "Alex Example", "The Quiet Voyage")
+	if err := os.MkdirAll(book, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(book, "01 - Chapter 1.mp3"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var imageBytes bytes.Buffer
+	cover := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	for y := 0; y < 16; y++ {
+		for x := 0; x < 16; x++ {
+			cover.Set(x, y, color.RGBA{R: 30, G: 90, B: 150, A: 255})
+		}
+	}
+	if err := jpeg.Encode(&imageBytes, cover, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(book, "cover.jpg"), imageBytes.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	handler, _ := newTestHandlerWithLibrary(t, root)
+	indexes := request(handler, http.MethodGet, "/rest/getIndexes?u=listener&p=test-password&f=json")
+	var indexesEnvelope responseEnvelope
+	if err := json.Unmarshal(indexes.Body.Bytes(), &indexesEnvelope); err != nil {
+		t.Fatal(err)
+	}
+	if indexes.Code != http.StatusOK || indexesEnvelope.Response.Indexes == nil ||
+		len(indexesEnvelope.Response.Indexes.Index) == 0 || len(indexesEnvelope.Response.Indexes.Index[0].Artist) == 0 {
+		t.Fatalf("getIndexes did not return an author: HTTP %d, %+v", indexes.Code, indexesEnvelope.Response)
+	}
+	authorID := indexesEnvelope.Response.Indexes.Index[0].Artist[0].ID
+
+	authorResponse := request(handler, http.MethodGet, fmt.Sprintf(
+		"/rest/getMusicDirectory?u=listener&p=test-password&f=json&id=%d", authorID,
+	))
+	var authorEnvelope responseEnvelope
+	if err := json.Unmarshal(authorResponse.Body.Bytes(), &authorEnvelope); err != nil {
+		t.Fatal(err)
+	}
+	if authorResponse.Code != http.StatusOK || authorEnvelope.Response.Directory == nil ||
+		len(authorEnvelope.Response.Directory.Child) == 0 {
+		t.Fatalf("getMusicDirectory did not return a book: HTTP %d, %+v", authorResponse.Code, authorEnvelope.Response)
+	}
+	bookEntry := authorEnvelope.Response.Directory.Child[0]
+	if bookEntry.CoverArt == "" {
+		t.Fatal("book response did not include its cover art ID")
+	}
+
+	bookResponse := request(handler, http.MethodGet, fmt.Sprintf(
+		"/rest/getMusicDirectory?u=listener&p=test-password&f=json&id=%d", bookEntry.ID,
+	))
+	var bookEnvelope responseEnvelope
+	if err := json.Unmarshal(bookResponse.Body.Bytes(), &bookEnvelope); err != nil {
+		t.Fatal(err)
+	}
+	if bookResponse.Code != http.StatusOK || bookEnvelope.Response.Directory == nil ||
+		len(bookEnvelope.Response.Directory.Child) == 0 {
+		t.Fatalf("getMusicDirectory did not return a chapter: HTTP %d, %+v", bookResponse.Code, bookEnvelope.Response)
+	}
+	chapter := bookEnvelope.Response.Directory.Child[0]
+	if chapter.CoverArt == "" {
+		t.Fatal("chapter response did not inherit its book's cover art ID")
+	}
+
+	coverResponse := request(handler, http.MethodGet, fmt.Sprintf(
+		"/rest/getCoverArt?u=listener&p=test-password&id=%s", url.QueryEscape(bookEntry.CoverArt),
+	))
+	if coverResponse.Code != http.StatusOK {
+		t.Fatalf("getCoverArt status = %d, want 200: %s", coverResponse.Code, coverResponse.Body.String())
+	}
+	if got := coverResponse.Header().Get("Content-Type"); got != "image/jpeg" {
+		t.Fatalf("cover Content-Type = %q, want image/jpeg", got)
+	}
+	if _, _, err := image.DecodeConfig(bytes.NewReader(coverResponse.Body.Bytes())); err != nil {
+		t.Fatalf("cover art response is not a valid image: %v", err)
+	}
+}
+
+func TestCoverArtUsesFallbackWhenMissing(t *testing.T) {
+	handler, _ := newTestHandler(t)
+	response := request(handler, http.MethodGet, "/rest/getCoverArt?u=listener&p=test-password")
+	if response.Code != http.StatusOK {
+		t.Fatalf("fallback cover status = %d, want 200", response.Code)
+	}
+	if response.Header().Get("Content-Type") != "image/png" {
+		t.Fatalf("fallback Content-Type = %q, want image/png", response.Header().Get("Content-Type"))
+	}
+	if _, _, err := image.DecodeConfig(bytes.NewReader(response.Body.Bytes())); err != nil {
+		t.Fatalf("fallback cover is not a valid image: %v", err)
 	}
 }
 
