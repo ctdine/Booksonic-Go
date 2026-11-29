@@ -68,9 +68,9 @@ are not supported.
 Start the Go server with `BOOKSONIC_LIBRARY_DIR` set, then set `BOOKSONIC_USER`
 and `BOOKSONIC_PASSWORD` for an administrator test account and run
 `make apitest-new`. It checks cover art, raw streaming, byte-range seeking,
-and transcoding with FFmpeg, then checks login, scanning, folder browsing,
-search, and bookmarks against `http://localhost:4041`. To check separate
-users, also set `BOOKSONIC_SECOND_USER` and `BOOKSONIC_SECOND_PASSWORD` for a
-second test account; otherwise that check is skipped. It does not run the old
-server or modify the API test files. The full `make apitest` target remains for
-later, once other endpoints are implemented.
+chapter downloads, and transcoding with FFmpeg, then checks login, scanning,
+folder browsing, search, media, and bookmarks against `http://localhost:4041`.
+To check separate users, also set `BOOKSONIC_SECOND_USER` and
+`BOOKSONIC_SECOND_PASSWORD` for a second test account; otherwise that check is
+skipped. It does not run the old server or modify the API test files. The full
+`make apitest` target remains for later, once other endpoints are implemented.
