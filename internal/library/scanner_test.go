@@ -21,7 +21,12 @@ func (r *memoryRepository) SaveScan(_ context.Context, _ string, items []Item) (
 }
 
 func (*memoryRepository) Libraries(context.Context) ([]Item, error) { return nil, nil }
-func (*memoryRepository) ItemByID(context.Context, int64) (Item, error) {
+func (r *memoryRepository) ItemByID(_ context.Context, id int64) (Item, error) {
+	for _, item := range r.items {
+		if item.ID == id {
+			return item, nil
+		}
+	}
 	return Item{}, ErrItemNotFound
 }
 
@@ -133,6 +138,35 @@ func TestScannerRequiresExistingDirectory(t *testing.T) {
 	repository := &memoryRepository{}
 	if _, err := NewScanner(filepath.Join(t.TempDir(), "missing"), repository, nil); err == nil {
 		t.Fatal("scanner accepted a missing library folder")
+	}
+}
+
+func TestCoverArtSkipsSymlinksOutsideLibrary(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "library")
+	book := filepath.Join(root, "author", "book")
+	if err := os.MkdirAll(book, 0700); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(base, "outside.jpg")
+	if err := os.WriteFile(outside, []byte("outside image"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(book, "cover.jpg")); err != nil {
+		t.Fatal(err)
+	}
+	repository := &memoryRepository{items: []Item{{ID: 1, Path: book, IsDir: true}}}
+	scanner, err := NewScanner(root, repository, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, _, err := scanner.OpenCoverArt(context.Background(), 1)
+	if file != nil {
+		_ = file.Close()
+		t.Fatal("cover-art lookup followed a symlink outside the library")
+	}
+	if !errors.Is(err, ErrCoverArtNotFound) {
+		t.Fatalf("cover-art lookup returned %v, want ErrCoverArtNotFound", err)
 	}
 }
 

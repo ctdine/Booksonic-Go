@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
+	"mime"
+	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"unicode"
@@ -108,6 +112,122 @@ func (s *Scanner) SearchAlbums(ctx context.Context, rootID int64, query string, 
 
 func (s *Scanner) SearchSongs(ctx context.Context, rootID int64, query string, offset, limit int) ([]Item, error) {
 	return s.repository.SearchSongs(ctx, rootID, query, offset, limit)
+}
+
+func (s *Scanner) HasCoverArt(ctx context.Context, id int64) (bool, error) {
+	file, _, err := s.OpenCoverArt(ctx, id)
+	if errors.Is(err, ErrCoverArtNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err := file.Close(); err != nil {
+		return false, fmt.Errorf("close cover art file: %w", err)
+	}
+	return true, nil
+}
+
+func (s *Scanner) OpenCoverArt(ctx context.Context, id int64) (*os.File, string, error) {
+	item, err := s.repository.ItemByID(ctx, id)
+	if err != nil {
+		return nil, "", err
+	}
+	directories := []string{item.Path}
+	if !item.IsDir {
+		directories[0] = item.ParentPath
+	} else if item.Path != s.root {
+		directories = append(directories, filepath.Dir(item.Path))
+	}
+	for _, directory := range directories {
+		if directory == "" {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, "", err
+		}
+		resolvedDirectory, err := resolveInside(s.root, directory)
+		if err != nil {
+			return nil, "", fmt.Errorf("validate cover art directory %q: %w", directory, err)
+		}
+		entries, err := os.ReadDir(resolvedDirectory)
+		if err != nil {
+			return nil, "", fmt.Errorf("read cover art directory %q: %w", resolvedDirectory, err)
+		}
+		sort.Slice(entries, func(i, j int) bool {
+			left, right := coverArtRank(entries[i].Name()), coverArtRank(entries[j].Name())
+			if left != right {
+				return left < right
+			}
+			return entries[i].Name() < entries[j].Name()
+		})
+		for _, entry := range entries {
+			if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 || entry.Name() == "" ||
+				strings.HasPrefix(entry.Name(), ".") || coverArtRank(entry.Name()) == 5 {
+				continue
+			}
+			path := filepath.Join(resolvedDirectory, entry.Name())
+			resolvedPath, err := resolveInside(s.root, path)
+			if err != nil {
+				return nil, "", fmt.Errorf("validate cover art path %q: %w", path, err)
+			}
+			info, err := os.Stat(resolvedPath)
+			if err != nil {
+				return nil, "", fmt.Errorf("inspect cover art file %q: %w", resolvedPath, err)
+			}
+			if !info.Mode().IsRegular() {
+				continue
+			}
+			file, err := os.Open(resolvedPath)
+			if err != nil {
+				return nil, "", fmt.Errorf("open cover art file %q: %w", resolvedPath, err)
+			}
+			openedInfo, err := file.Stat()
+			if err != nil {
+				_ = file.Close()
+				return nil, "", fmt.Errorf("inspect opened cover art file %q: %w", resolvedPath, err)
+			}
+			if !openedInfo.Mode().IsRegular() {
+				_ = file.Close()
+				continue
+			}
+			contentType := mime.TypeByExtension(strings.ToLower(filepath.Ext(resolvedPath)))
+			if contentType == "" {
+				var header [512]byte
+				n, readErr := file.Read(header[:])
+				if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+					_ = file.Close()
+					return nil, "", fmt.Errorf("read cover art header %q: %w", resolvedPath, readErr)
+				}
+				contentType = http.DetectContentType(header[:n])
+				if _, err := file.Seek(0, 0); err != nil {
+					_ = file.Close()
+					return nil, "", fmt.Errorf("rewind cover art file %q: %w", resolvedPath, err)
+				}
+			}
+			return file, contentType, nil
+		}
+	}
+	return nil, "", ErrCoverArtNotFound
+}
+
+func coverArtRank(name string) int {
+	switch strings.ToLower(name) {
+	case "cover.jpg":
+		return 0
+	case "cover.png":
+		return 1
+	case "cover.gif":
+		return 2
+	case "folder.jpg":
+		return 3
+	}
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".jpg", ".jpeg", ".gif", ".png":
+		return 4
+	default:
+		return 5
+	}
 }
 
 func (s *Scanner) scan(ctx context.Context) error {

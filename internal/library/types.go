@@ -6,7 +6,10 @@ import (
 	"time"
 )
 
-var ErrItemNotFound = errors.New("library item not found")
+var (
+	ErrItemNotFound     = errors.New("library item not found")
+	ErrCoverArtNotFound = errors.New("cover art not found")
+)
 
 type Item struct {
 	ID         int64
