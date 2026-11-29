@@ -605,6 +605,11 @@ func newTestHandlerWithLibraryAndStore(t *testing.T, libraryRoot string) (http.H
 		if err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(func() {
+			if err := scanner.Close(); err != nil {
+				t.Errorf("close scanner: %v", err)
+			}
+		})
 		if err := scanner.Scan(ctx); err != nil {
 			t.Fatal(err)
 		}

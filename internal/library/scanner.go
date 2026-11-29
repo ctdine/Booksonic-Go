@@ -27,6 +27,7 @@ type Status struct {
 
 type Scanner struct {
 	root       string
+	rootFS     *os.Root
 	repository Repository
 	logger     *log.Logger
 	mu         sync.RWMutex
@@ -52,10 +53,30 @@ func NewScanner(root string, repository Repository, logger *log.Logger) (*Scanne
 	if !info.IsDir() {
 		return nil, errors.New("library path is not a directory")
 	}
+	rootFS, err := os.OpenRoot(resolved)
+	if err != nil {
+		return nil, fmt.Errorf("open library folder: %w", err)
+	}
+	openedRootInfo, err := rootFS.Stat(".")
+	if err != nil {
+		_ = rootFS.Close()
+		return nil, fmt.Errorf("inspect opened library folder: %w", err)
+	}
+	if !os.SameFile(info, openedRootInfo) {
+		_ = rootFS.Close()
+		return nil, errors.New("library folder changed while it was being opened")
+	}
 	if logger == nil {
 		logger = log.Default()
 	}
-	return &Scanner{root: resolved, repository: repository, logger: logger}, nil
+	return &Scanner{root: resolved, rootFS: rootFS, repository: repository, logger: logger}, nil
+}
+
+func (s *Scanner) Close() error {
+	if err := s.rootFS.Close(); err != nil {
+		return fmt.Errorf("close library folder: %w", err)
+	}
+	return nil
 }
 
 func (s *Scanner) Start() error {
@@ -99,15 +120,25 @@ func (s *Scanner) ItemByID(ctx context.Context, id int64) (Item, error) {
 }
 
 func (s *Scanner) RelativePath(item Item) (string, error) {
-	relative, err := filepath.Rel(s.root, item.Path)
+	relative, err := s.relativePath(item.Path, false)
+	if err != nil {
+		return "", err
+	}
+	return filepath.ToSlash(relative), nil
+}
+
+func (s *Scanner) relativePath(path string, allowRoot bool) (string, error) {
+	relative, err := filepath.Rel(s.root, path)
 	if err != nil {
 		return "", fmt.Errorf("make library path relative: %w", err)
 	}
-	if relative == "." || relative == ".." || filepath.IsAbs(relative) ||
-		strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-		return "", errors.New("item path is outside the library folder")
+	if relative == "." && allowRoot {
+		return relative, nil
 	}
-	return filepath.ToSlash(relative), nil
+	if relative == "." || filepath.IsAbs(relative) || !filepath.IsLocal(relative) {
+		return "", errors.New("path is outside the library folder")
+	}
+	return relative, nil
 }
 
 func (s *Scanner) OpenAudioFile(ctx context.Context, id int64) (*os.File, Item, error) {
@@ -121,37 +152,24 @@ func (s *Scanner) OpenAudioFile(ctx context.Context, id int64) (*os.File, Item, 
 	if item.IsDir || !isAudioFile(item.Path) {
 		return nil, Item{}, ErrItemNotFound
 	}
-	path, err := resolveInside(s.root, item.Path)
+	relativePath, err := s.RelativePath(item)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, Item{}, ErrItemNotFound
-		}
 		return nil, Item{}, fmt.Errorf("validate audio file path %q: %w", item.Path, err)
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, Item{}, ErrItemNotFound
-		}
-		return nil, Item{}, fmt.Errorf("inspect audio file %q: %w", path, err)
-	}
-	if !info.Mode().IsRegular() {
-		return nil, Item{}, ErrItemNotFound
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, Item{}, err
 	}
-	file, err := os.Open(path)
+	file, err := s.rootFS.Open(filepath.FromSlash(relativePath))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, Item{}, ErrItemNotFound
 		}
-		return nil, Item{}, fmt.Errorf("open audio file %q: %w", path, err)
+		return nil, Item{}, fmt.Errorf("open audio file %q: %w", item.Path, err)
 	}
 	openedInfo, err := file.Stat()
 	if err != nil {
 		_ = file.Close()
-		return nil, Item{}, fmt.Errorf("inspect opened audio file %q: %w", path, err)
+		return nil, Item{}, fmt.Errorf("inspect opened audio file %q: %w", item.Path, err)
 	}
 	if !openedInfo.Mode().IsRegular() {
 		_ = file.Close()
@@ -208,13 +226,21 @@ func (s *Scanner) OpenCoverArt(ctx context.Context, id int64) (*os.File, string,
 		if err := ctx.Err(); err != nil {
 			return nil, "", err
 		}
-		resolvedDirectory, err := resolveInside(s.root, directory)
+		relativeDirectory, err := s.relativePath(directory, true)
 		if err != nil {
 			return nil, "", fmt.Errorf("validate cover art directory %q: %w", directory, err)
 		}
-		entries, err := os.ReadDir(resolvedDirectory)
+		directoryFile, err := s.rootFS.Open(relativeDirectory)
 		if err != nil {
-			return nil, "", fmt.Errorf("read cover art directory %q: %w", resolvedDirectory, err)
+			return nil, "", fmt.Errorf("open cover art directory %q: %w", directory, err)
+		}
+		entries, readErr := directoryFile.ReadDir(-1)
+		closeErr := directoryFile.Close()
+		if readErr != nil {
+			return nil, "", fmt.Errorf("read cover art directory %q: %w", directory, errors.Join(readErr, closeErr))
+		}
+		if closeErr != nil {
+			return nil, "", fmt.Errorf("close cover art directory %q: %w", directory, closeErr)
 		}
 		sort.Slice(entries, func(i, j int) bool {
 			left, right := coverArtRank(entries[i].Name()), coverArtRank(entries[j].Name())
@@ -228,43 +254,32 @@ func (s *Scanner) OpenCoverArt(ctx context.Context, id int64) (*os.File, string,
 				strings.HasPrefix(entry.Name(), ".") || coverArtRank(entry.Name()) == 5 {
 				continue
 			}
-			path := filepath.Join(resolvedDirectory, entry.Name())
-			resolvedPath, err := resolveInside(s.root, path)
+			relativePath := filepath.Join(relativeDirectory, entry.Name())
+			file, err := s.rootFS.Open(relativePath)
 			if err != nil {
-				return nil, "", fmt.Errorf("validate cover art path %q: %w", path, err)
-			}
-			info, err := os.Stat(resolvedPath)
-			if err != nil {
-				return nil, "", fmt.Errorf("inspect cover art file %q: %w", resolvedPath, err)
-			}
-			if !info.Mode().IsRegular() {
-				continue
-			}
-			file, err := os.Open(resolvedPath)
-			if err != nil {
-				return nil, "", fmt.Errorf("open cover art file %q: %w", resolvedPath, err)
+				return nil, "", fmt.Errorf("open cover art file %q: %w", entry.Name(), err)
 			}
 			openedInfo, err := file.Stat()
 			if err != nil {
 				_ = file.Close()
-				return nil, "", fmt.Errorf("inspect opened cover art file %q: %w", resolvedPath, err)
+				return nil, "", fmt.Errorf("inspect opened cover art file %q: %w", entry.Name(), err)
 			}
 			if !openedInfo.Mode().IsRegular() {
 				_ = file.Close()
 				continue
 			}
-			contentType := mime.TypeByExtension(strings.ToLower(filepath.Ext(resolvedPath)))
+			contentType := mime.TypeByExtension(strings.ToLower(filepath.Ext(entry.Name())))
 			if contentType == "" {
 				var header [512]byte
 				n, readErr := file.Read(header[:])
 				if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
 					_ = file.Close()
-					return nil, "", fmt.Errorf("read cover art header %q: %w", resolvedPath, readErr)
+					return nil, "", fmt.Errorf("read cover art header %q: %w", entry.Name(), readErr)
 				}
 				contentType = http.DetectContentType(header[:n])
 				if _, err := file.Seek(0, 0); err != nil {
 					_ = file.Close()
-					return nil, "", fmt.Errorf("rewind cover art file %q: %w", resolvedPath, err)
+					return nil, "", fmt.Errorf("rewind cover art file %q: %w", entry.Name(), err)
 				}
 			}
 			return file, contentType, nil

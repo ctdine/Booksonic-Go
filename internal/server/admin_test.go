@@ -65,6 +65,11 @@ func newAdminTestHandler(t *testing.T) (*AdminHandler, *store.SQLite, *users.Man
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := scanner.Close(); err != nil {
+			t.Errorf("close scanner: %v", err)
+		}
+	})
 	handler, err := NewAdminHandler(authenticator, manager, db, scanner, log.New(io.Discard, "", 0))
 	if err != nil {
 		t.Fatal(err)

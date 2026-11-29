@@ -69,6 +69,11 @@ func serve() error {
 		if err != nil {
 			return fmt.Errorf("configure audiobook library: %w", err)
 		}
+		defer func() {
+			if err := scanner.Close(); err != nil {
+				log.Printf("close audiobook library: %v", err)
+			}
+		}()
 	}
 	restHandler, err := server.NewRESTHandler(authenticator, scanner, database, log.Default())
 	if err != nil {
