@@ -181,3 +181,76 @@ func TestLibraryScanPersistenceAndReplacement(t *testing.T) {
 		t.Fatalf("missing library item returned %v", err)
 	}
 }
+
+func TestBookmarkPersistenceIsPerUser(t *testing.T) {
+	ctx := context.Background()
+	database, err := OpenSQLite(ctx, filepath.Join(t.TempDir(), "booksonic.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	credentials, err := auth.NewCredentials(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager, err := users.NewManager(credentials, database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Create(ctx, "first", "password-one", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Create(ctx, "second", "password-two", false); err != nil {
+		t.Fatal(err)
+	}
+
+	root := filepath.Join(t.TempDir(), "library")
+	chapterPath := filepath.Join(root, "01 - Chapter.mp3")
+	now := time.Now().UTC()
+	rootID, err := database.SaveScan(ctx, root, []library.Item{
+		{Library: root, Path: root, Name: "library", Title: "library", IsRoot: true, IsDir: true, ModifiedAt: now},
+		{Library: root, Path: chapterPath, ParentPath: root, Name: "01 - Chapter.mp3", Title: "Chapter", ModifiedAt: now},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	libraries, err := database.Children(ctx, rootID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(libraries) != 1 {
+		t.Fatalf("unexpected root children: %+v", libraries)
+	}
+
+	if err := database.CreateOrUpdateBookmark(ctx, "first", libraries[0].ID, 500, "first note"); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.CreateOrUpdateBookmark(ctx, "second", libraries[0].ID, 1000, ""); err != nil {
+		t.Fatal(err)
+	}
+	first, err := database.ListBookmarks(ctx, "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := database.ListBookmarks(ctx, "second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first) != 1 || first[0].PositionMillis != 500 || first[0].Comment != "first note" {
+		t.Fatalf("unexpected first bookmark: %+v", first)
+	}
+	if len(second) != 1 || second[0].PositionMillis != 1000 {
+		t.Fatalf("unexpected second bookmark: %+v", second)
+	}
+	if err := database.DeleteBookmark(ctx, "first", libraries[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	first, err = database.ListBookmarks(ctx, "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first) != 0 {
+		t.Fatalf("deleted bookmark remained: %+v", first)
+	}
+}

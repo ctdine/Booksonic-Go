@@ -84,6 +84,24 @@ func OpenSQLite(ctx context.Context, path string) (*SQLite, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("create library tables: %w", err)
 	}
+	if _, err := db.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS bookmarks (
+			username TEXT NOT NULL,
+			library_item_id INTEGER NOT NULL,
+			position_millis INTEGER NOT NULL CHECK (position_millis >= 0),
+			comment TEXT,
+			created_at TEXT NOT NULL,
+			changed_at TEXT NOT NULL,
+			PRIMARY KEY (username, library_item_id),
+			FOREIGN KEY (username) REFERENCES users(username) ON DELETE CASCADE,
+			FOREIGN KEY (library_item_id) REFERENCES library_items(id) ON DELETE CASCADE
+		);
+		CREATE INDEX IF NOT EXISTS bookmarks_username_idx
+			ON bookmarks (username, changed_at);
+	`); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("create bookmark table: %w", err)
+	}
 	if err := os.Chmod(absolutePath, 0600); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("protect SQLite database file: %w", err)
