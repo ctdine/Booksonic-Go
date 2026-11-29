@@ -1,0 +1,67 @@
+{{define "login"}}
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Booksonic administrator login</title></head>
+<body>
+<main>
+  <h1>Administrator login</h1>
+  {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+  {{if .Notice}}<p role="status">{{.Notice}}</p>{{end}}
+  <form method="post" action="/admin/login">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <p><label>Username <input name="username" autocomplete="username" required></label></p>
+    <p><label>Password <input type="password" name="password" autocomplete="current-password" required></label></p>
+    <button type="submit">Log in</button>
+  </form>
+</main>
+</body>
+</html>
+{{end}}
+
+{{define "dashboard"}}
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Booksonic administration</title></head>
+<body>
+<main>
+  <h1>Booksonic administration</h1>
+  <p>Logged in as {{.Username}}</p>
+  {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+  {{if .Notice}}<p role="status">{{.Notice}}</p>{{end}}
+
+  <h2>Users</h2>
+  <ul>{{range .Users}}<li>{{.Username}}{{if .Admin}} (administrator){{end}}</li>{{end}}</ul>
+  <h3>Add user</h3>
+  <form method="post" action="/admin/users/add">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <p><label>Username <input name="username" maxlength="64" required></label></p>
+    <p><label>Password <input type="password" name="password" autocomplete="new-password" required></label></p>
+    <p><label><input type="checkbox" name="admin" value="1"> Administrator</label></p>
+    <button type="submit">Add user</button>
+  </form>
+  <h3>Change password</h3>
+  <form method="post" action="/admin/users/password">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <p><label>User <select name="username" required>{{range .Users}}<option value="{{.Username}}">{{.Username}}</option>{{end}}</select></label></p>
+    <p><label>New password <input type="password" name="password" autocomplete="new-password" required></label></p>
+    <p><label>Confirm new password <input type="password" name="confirm" autocomplete="new-password" required></label></p>
+    <button type="submit">Change password</button>
+  </form>
+  <h2>Library scan</h2>
+  {{if .Configured}}
+    {{if .Scan.Scanning}}<p>Scan in progress. Items found: {{.Scan.Count}}.</p>{{else}}<p>Scan not running. Items found: {{.Scan.Count}}.</p>{{end}}
+    {{if .Scan.Error}}<p role="alert">{{.Scan.Error}}</p>{{end}}
+    <form method="post" action="/admin/scan">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button type="submit">Start library scan</button>
+    </form>
+    <p>Refresh this page to update the scan status.</p>
+  {{else}}<p>Library folder is not configured.</p>{{end}}
+  <form method="post" action="/admin/logout">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <button type="submit">Log out</button>
+  </form>
+</main>
+</body>
+</html>
+{{end}}

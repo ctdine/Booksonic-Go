@@ -70,10 +70,28 @@ func serve() error {
 			return fmt.Errorf("configure audiobook library: %w", err)
 		}
 	}
-	handler, err := server.NewRESTHandler(authenticator, scanner, database, log.Default())
+	restHandler, err := server.NewRESTHandler(authenticator, scanner, database, log.Default())
 	if err != nil {
 		return fmt.Errorf("configure REST API: %w", err)
 	}
+	manager, err := users.NewManager(credentials, database)
+	if err != nil {
+		return fmt.Errorf("configure user management: %w", err)
+	}
+	adminHandler, err := server.NewAdminHandler(authenticator, manager, database, scanner, log.Default())
+	if err != nil {
+		return fmt.Errorf("configure administration: %w", err)
+	}
+	handler := http.NewServeMux()
+	handler.Handle("/admin", adminHandler)
+	handler.Handle("/admin/", adminHandler)
+	handler.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			http.Redirect(w, r, "/admin/", http.StatusSeeOther)
+			return
+		}
+		restHandler.ServeHTTP(w, r)
+	})
 	address := os.Getenv("BOOKSONIC_ADDR")
 	if address == "" {
 		address = ":4041"

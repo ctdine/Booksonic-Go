@@ -38,8 +38,22 @@ with `go run ./cmd/booksonic user list`. Remove an account with
 `go run ./cmd/booksonic user remove --username NAME --confirm`. The last
 administrator cannot be removed.
 
-Start the server with `go run ./cmd/booksonic serve`. The login endpoint
-supports Subsonic plain-password and token authentication in XML and JSON.
+Start the server with `go run ./cmd/booksonic serve`. Open
+`http://localhost:4041/admin/` on the server computer and log in with an
+administrator account. The page lists users, adds users, changes passwords,
+and starts and displays the status of library scans. Refresh the page to
+update the scan status. Changing your own password signs you out, and
+restarting the server ends all web sessions. The library folder is still
+configured through `BOOKSONIC_LIBRARY_DIR`.
+
+Use HTTPS for the administration page when connecting from another device;
+the browser session cookie is restricted to HTTPS except on localhost.
+If HTTPS is terminated by a reverse proxy, configure it to send a standard
+`Forwarded`, `X-Forwarded-Proto`, or `X-Forwarded-Host` header.
+Do not expose a test server with real passwords or private library data.
+
+The login endpoint supports Subsonic plain-password and token authentication
+in XML and JSON.
 The library scan reads supported audio files from the configured folder and
 saves the folder tree and audio tags in SQLite. It skips hidden entries and
 symbolic links. Book artwork is served from image files in the book's folder

@@ -15,6 +15,6 @@ application's user interface or deployment.
 | Play and resume | `TestMedia` tests streaming and seeking; `TestBookmark` tests saved positions. |
 | Display cover art | `TestMedia` checks a downloadable, decodable image. |
 | Download for offline listening | `make apitest-new` runs `TestMedia`, which checks downloaded chapter bytes match the raw stream, and Go tests for ranges and unsafe paths. Whole-folder downloads are not supported. |
-| Administration web page for users and library folders | **Not tested:** the page and its interface are not specified by the Subsonic REST API. |
+| Administration web page for users and library folders | Go tests check administrator access, form protection, user management, and scanning. The library folder is configured through the environment; changing it in the page is not implemented. |
 | Access through Cloudflare and Nginx Proxy Manager | **Not tested:** requires a configured external deployment. |
 | Optionally find cover art online | **Not tested:** no online artwork provider or behavior is specified. |

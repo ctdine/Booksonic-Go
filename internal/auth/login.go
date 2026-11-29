@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"sync"
@@ -18,6 +19,7 @@ type User struct {
 	Username          string
 	EncryptedPassword []byte
 	Admin             bool
+	CredentialVersion [sha256.Size]byte
 }
 
 type UserStore interface {
@@ -110,6 +112,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, client, username strin
 		return User{}, ErrInvalidCredentials
 	}
 	delete(a.attempts, key)
+	user.CredentialVersion = sha256.Sum256(user.EncryptedPassword)
 	user.EncryptedPassword = nil
 	return user, nil
 }
