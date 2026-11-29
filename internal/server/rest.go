@@ -65,6 +65,8 @@ type apiEntry struct {
 	Album    string `json:"album,omitempty" xml:"album,attr,omitempty"`
 	CoverArt string `json:"coverArt,omitempty" xml:"coverArt,attr,omitempty"`
 	Suffix   string `json:"suffix,omitempty" xml:"suffix,attr,omitempty"`
+	Path     string `json:"path,omitempty" xml:"path,attr,omitempty"`
+	Size     *int64 `json:"size,omitempty" xml:"size,attr,omitempty"`
 	IsDir    bool   `json:"isDir" xml:"isDir,attr"`
 	Track    *int   `json:"track,omitempty" xml:"track,attr,omitempty"`
 }
@@ -484,6 +486,14 @@ func (h *RESTHandler) childEntry(ctx context.Context, item library.Item) (apiEnt
 	}
 	if h.scanner == nil {
 		return entry, nil
+	}
+	if !item.IsDir {
+		path, err := h.scanner.RelativePath(item)
+		if err != nil {
+			return apiEntry{}, err
+		}
+		entry.Path = path
+		entry.Size = &item.Size
 	}
 	hasCoverArt, err := h.scanner.HasCoverArt(ctx, item.ID)
 	if err != nil {

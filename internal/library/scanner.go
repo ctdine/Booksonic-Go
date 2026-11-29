@@ -98,6 +98,18 @@ func (s *Scanner) ItemByID(ctx context.Context, id int64) (Item, error) {
 	return s.repository.ItemByID(ctx, id)
 }
 
+func (s *Scanner) RelativePath(item Item) (string, error) {
+	relative, err := filepath.Rel(s.root, item.Path)
+	if err != nil {
+		return "", fmt.Errorf("make library path relative: %w", err)
+	}
+	if relative == "." || relative == ".." || filepath.IsAbs(relative) ||
+		strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return "", errors.New("item path is outside the library folder")
+	}
+	return filepath.ToSlash(relative), nil
+}
+
 func (s *Scanner) OpenAudioFile(ctx context.Context, id int64) (*os.File, Item, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, Item{}, err

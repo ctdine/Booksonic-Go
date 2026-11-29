@@ -44,6 +44,25 @@ func (*memoryRepository) SearchSongs(context.Context, int64, string, int, int) (
 	return nil, nil
 }
 
+func TestRelativePathRejectsOutsideLibrary(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "library")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	scanner, err := NewScanner(root, &memoryRepository{}, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{
+		filepath.Join(root, "..", "outside.mp3"),
+		filepath.Join(root+"-other", "outside.mp3"),
+	} {
+		if relative, err := scanner.RelativePath(Item{Path: path}); err == nil {
+			t.Errorf("outside path returned %q without an error", relative)
+		}
+	}
+}
+
 func TestScanReadsTaggedAudioAndSkipsOutsideSymlinks(t *testing.T) {
 	base := t.TempDir()
 	root := filepath.Join(base, "library")

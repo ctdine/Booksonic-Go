@@ -284,6 +284,75 @@ func TestDownloadChapterListsFileSuffix(t *testing.T) {
 	}
 }
 
+func TestDownloadChapterListsRelativePathAndSize(t *testing.T) {
+	root := t.TempDir()
+	book := filepath.Join(root, "Author", "Book")
+	if err := os.MkdirAll(book, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(book, "Chapter.mp3"), []byte("audio"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	handler, _ := newTestHandlerWithLibrary(t, root)
+	indexes := request(handler, http.MethodGet, "/rest/getIndexes?u=listener&p=test-password&f=json")
+	var indexResponse responseEnvelope
+	if err := json.Unmarshal(indexes.Body.Bytes(), &indexResponse); err != nil {
+		t.Fatal(err)
+	}
+	if indexResponse.Response.Indexes == nil || len(indexResponse.Response.Indexes.Index) != 1 ||
+		len(indexResponse.Response.Indexes.Index[0].Artist) != 1 {
+		t.Fatalf("unexpected indexes: %s", indexes.Body.String())
+	}
+	authorID := indexResponse.Response.Indexes.Index[0].Artist[0].ID
+	author := request(handler, http.MethodGet, fmt.Sprintf(
+		"/rest/getMusicDirectory?u=listener&p=test-password&f=json&id=%d", authorID))
+	var authorResponse responseEnvelope
+	if err := json.Unmarshal(author.Body.Bytes(), &authorResponse); err != nil {
+		t.Fatal(err)
+	}
+	if authorResponse.Response.Directory == nil || len(authorResponse.Response.Directory.Child) != 1 {
+		t.Fatalf("unexpected author directory: %s", author.Body.String())
+	}
+	bookID := authorResponse.Response.Directory.Child[0].ID
+
+	for _, format := range []string{"json", "xml"} {
+		t.Run(format, func(t *testing.T) {
+			response := request(handler, http.MethodGet, fmt.Sprintf(
+				"/rest/getMusicDirectory?u=listener&p=test-password&id=%d&f=%s", bookID, format))
+			var result struct {
+				Directory struct {
+					Children []struct {
+						Path string `json:"path" xml:"path,attr"`
+						Size int64  `json:"size" xml:"size,attr"`
+					} `json:"child" xml:"child"`
+				} `json:"directory" xml:"directory"`
+			}
+			var err error
+			if format == "json" {
+				var envelope struct {
+					Response json.RawMessage `json:"subsonic-response"`
+				}
+				err = json.Unmarshal(response.Body.Bytes(), &envelope)
+				if err == nil {
+					err = json.Unmarshal(envelope.Response, &result)
+				}
+			} else {
+				err = xml.Unmarshal(response.Body.Bytes(), &result)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if response.Code != http.StatusOK || len(result.Directory.Children) != 1 {
+				t.Fatalf("unexpected directory response: HTTP %d: %s", response.Code, response.Body.String())
+			}
+			child := result.Directory.Children[0]
+			if child.Path != "Author/Book/Chapter.mp3" || child.Size != 5 {
+				t.Errorf("chapter path = %q and size = %d, want relative path and 5 bytes", child.Path, child.Size)
+			}
+		})
+	}
+}
+
 func TestCoverArtIsListedAndServedFromLibrary(t *testing.T) {
 	root := t.TempDir()
 	book := filepath.Join(root, "Alex Example", "The Quiet Voyage")
