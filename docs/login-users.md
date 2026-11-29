@@ -10,11 +10,21 @@ Building the server requires Go 1.27.4 or newer, CGO enabled, and a C compiler.
 The server stores its database in `BOOKSONIC_DATA_DIR` (default: `./data`).
 This must be a writable data location, separate from the audiobook library.
 
-Generate a secure key with `openssl rand -hex 32`, then set
-`BOOKSONIC_CREDENTIAL_KEY` to that 64-character hexadecimal value. Keep it
-outside the repository and back it up securely. The server needs the same key
-every time it starts; changing or losing it makes existing encrypted
-passwords unreadable. Do not put the key in this file or commit it.
+Generate a secure key with `openssl rand -hex 32`. Prefer saving the result in
+a file that only the server's operating-system account can read, then set
+`BOOKSONIC_CREDENTIAL_KEY_FILE` to that file's path. The file must contain the
+64-character hexadecimal key and should have owner-only permissions (for
+example, `chmod 600 /secure/path/booksonic-key`). If both key settings are
+present, the file is used. The older `BOOKSONIC_CREDENTIAL_KEY` environment
+setting remains available as a fallback, but environment values can be easier
+for other local processes to inspect.
+
+Keep a secure backup of the key separate from the database backup. The server
+needs the same key every time it starts; losing it makes stored passwords
+unreadable. Replacing the key also makes existing stored passwords unreadable.
+This version has no automatic key-rotation tool, so do not replace the key
+until you have a tested migration/recovery plan. Do not put the key in this
+file or commit it.
 
 The server listens on port `4041` by default. Set `BOOKSONIC_ADDR` to change
 the listen address. Set `BOOKSONIC_LIBRARY_DIR` to the audiobook folder the

@@ -230,6 +230,18 @@ func openDatabase(ctx context.Context) (*store.SQLite, error) {
 }
 
 func credentialsFromEnvironment() (*auth.Credentials, error) {
+	if keyPath := os.Getenv("BOOKSONIC_CREDENTIAL_KEY_FILE"); keyPath != "" {
+		key, err := credentialKeyFromFile(keyPath)
+		if err != nil {
+			return nil, fmt.Errorf("read credential key file: %w", err)
+		}
+		credentials, err := auth.NewCredentials(key)
+		if err != nil {
+			return nil, fmt.Errorf("configure credential encryption: %w", err)
+		}
+		return credentials, nil
+	}
+
 	keyHex := os.Getenv("BOOKSONIC_CREDENTIAL_KEY")
 	if keyHex == "" {
 		return nil, errors.New("BOOKSONIC_CREDENTIAL_KEY must contain a 64-character hexadecimal key")
@@ -243,6 +255,46 @@ func credentialsFromEnvironment() (*auth.Credentials, error) {
 		return nil, fmt.Errorf("configure credential encryption: %w", err)
 	}
 	return credentials, nil
+}
+
+func credentialKeyFromFile(path string) (key []byte, returnErr error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open file: %w", err)
+	}
+	defer func() {
+		if err := file.Close(); err != nil {
+			if returnErr == nil {
+				returnErr = fmt.Errorf("close file: %w", err)
+			}
+			key = nil
+		}
+	}()
+
+	info, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("inspect file: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("key file must be a regular file")
+	}
+	if info.Mode().Perm()&0077 != 0 {
+		return nil, errors.New("key file must not be readable or writable by other users")
+	}
+
+	data, err := io.ReadAll(io.LimitReader(file, 67))
+	if err != nil {
+		return nil, fmt.Errorf("read file: %w", err)
+	}
+	if len(data) > 66 {
+		return nil, errors.New("key file must contain a 64-character hexadecimal key")
+	}
+	keyHex := strings.TrimSpace(string(data))
+	key, err = hex.DecodeString(keyHex)
+	if err != nil || len(key) != 32 {
+		return nil, errors.New("key file must contain a 64-character hexadecimal key")
+	}
+	return key, nil
 }
 
 func readPassword(stdin io.Reader) (string, error) {
