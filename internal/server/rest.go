@@ -120,8 +120,12 @@ func (h *RESTHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if r.Method != http.MethodGet {
-		w.Header().Set("Allow", http.MethodGet)
+	if r.Method != http.MethodGet && !(r.Method == http.MethodHead && endpoint == "stream") {
+		allow := http.MethodGet
+		if endpoint == "stream" {
+			allow += ", " + http.MethodHead
+		}
+		w.Header().Set("Allow", allow)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
@@ -168,6 +172,8 @@ func (h *RESTHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.search2(w, r, format)
 	case "getCoverArt":
 		h.getCoverArt(w, r)
+	case "stream":
+		h.stream(w, r, format)
 	case "startScan":
 		if !user.Admin {
 			h.writeFailed(w, format, 50, "Not authorized to start a library scan")
@@ -200,7 +206,7 @@ func restEndpoint(path string) (string, bool) {
 		return "", false
 	}
 	switch endpoint {
-	case "ping", "getMusicFolders", "getIndexes", "getMusicDirectory", "search2", "getCoverArt", "startScan", "getScanStatus":
+	case "ping", "getMusicFolders", "getIndexes", "getMusicDirectory", "search2", "getCoverArt", "stream", "startScan", "getScanStatus":
 		return endpoint, true
 	default:
 		return "", false
@@ -483,6 +489,39 @@ func (h *RESTHandler) getCoverArt(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", contentType)
 	http.ServeContent(w, r, info.Name(), info.ModTime(), file)
+}
+
+func (h *RESTHandler) stream(w http.ResponseWriter, r *http.Request, format string) {
+	id, err := requiredID(r.URL.Query(), "id")
+	if err != nil {
+		h.writeFailed(w, format, 10, "A valid chapter ID is required")
+		return
+	}
+	if h.scanner == nil {
+		h.writeFailed(w, format, 70, "Chapter not found")
+		return
+	}
+	file, item, err := h.scanner.OpenAudioFile(r.Context(), id)
+	if errors.Is(err, library.ErrItemNotFound) {
+		h.writeFailed(w, format, 70, "Chapter not found")
+		return
+	}
+	if err != nil {
+		h.internalError(w, "open chapter for streaming", err)
+		return
+	}
+	defer func() {
+		if err := file.Close(); err != nil {
+			h.logger.Printf("close streamed chapter: %v", err)
+		}
+	}()
+	info, err := file.Stat()
+	if err != nil {
+		h.internalError(w, "inspect chapter for streaming", err)
+		return
+	}
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	http.ServeContent(w, r, item.Name, info.ModTime(), file)
 }
 
 func (h *RESTHandler) writeFallbackCover(w http.ResponseWriter) {

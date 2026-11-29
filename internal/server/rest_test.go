@@ -312,6 +312,57 @@ func TestCoverArtUsesFallbackWhenMissing(t *testing.T) {
 	}
 }
 
+func TestStreamServesAudioAndHonorsByteRanges(t *testing.T) {
+	root := t.TempDir()
+	content := bytes.Repeat([]byte("abcd"), 64)
+	if err := os.WriteFile(filepath.Join(root, "chapter.mp3"), content, 0600); err != nil {
+		t.Fatal(err)
+	}
+	handler, _ := newTestHandlerWithLibrary(t, root)
+
+	indexResponse := request(handler, http.MethodGet, "/rest/getIndexes?u=listener&p=test-password&f=json")
+	var indexes responseEnvelope
+	if err := json.Unmarshal(indexResponse.Body.Bytes(), &indexes); err != nil {
+		t.Fatal(err)
+	}
+	if indexResponse.Code != http.StatusOK || indexes.Response.Indexes == nil || len(indexes.Response.Indexes.Child) != 1 {
+		t.Fatalf("getIndexes response: HTTP %d, %+v", indexResponse.Code, indexes.Response)
+	}
+	id := indexes.Response.Indexes.Child[0].ID
+	target := fmt.Sprintf("/rest/stream?id=%d&format=raw&u=listener&p=test-password&f=json", id)
+
+	full := request(handler, http.MethodGet, target)
+	if full.Code != http.StatusOK {
+		t.Fatalf("stream status = %d, want 200: %s", full.Code, full.Body.String())
+	}
+	if !bytes.Equal(full.Body.Bytes(), content) {
+		t.Fatalf("streamed %d bytes, want %d", full.Body.Len(), len(content))
+	}
+	if full.Header().Get("Accept-Ranges") != "bytes" {
+		t.Fatalf("Accept-Ranges = %q, want bytes", full.Header().Get("Accept-Ranges"))
+	}
+
+	rangeRequest := httptest.NewRequest(http.MethodGet, target, nil)
+	rangeRequest.RemoteAddr = "192.0.2.10:12345"
+	rangeRequest.Header.Set("Range", "bytes=10-109")
+	rangeResponse := httptest.NewRecorder()
+	handler.ServeHTTP(rangeResponse, rangeRequest)
+	if rangeResponse.Code != http.StatusPartialContent {
+		t.Fatalf("range status = %d, want 206: %s", rangeResponse.Code, rangeResponse.Body.String())
+	}
+	if got, want := rangeResponse.Header().Get("Content-Range"), "bytes 10-109/256"; got != want {
+		t.Fatalf("Content-Range = %q, want %q", got, want)
+	}
+	if !bytes.Equal(rangeResponse.Body.Bytes(), content[10:110]) {
+		t.Fatalf("range body = %q, want requested byte slice", rangeResponse.Body.Bytes())
+	}
+
+	head := request(handler, http.MethodHead, target)
+	if head.Code != http.StatusOK || head.Body.Len() != 0 {
+		t.Fatalf("HEAD stream returned HTTP %d with %d body bytes", head.Code, head.Body.Len())
+	}
+}
+
 func newTestHandler(t *testing.T) (http.Handler, *auth.Authenticator) {
 	return newTestHandlerWithLibrary(t, "")
 }
