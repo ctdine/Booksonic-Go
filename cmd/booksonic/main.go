@@ -70,7 +70,7 @@ func serve() error {
 			return fmt.Errorf("configure audiobook library: %w", err)
 		}
 	}
-	handler, err := server.NewRESTHandler(authenticator, scanner, log.Default())
+	handler, err := server.NewRESTHandler(authenticator, scanner, database, log.Default())
 	if err != nil {
 		return fmt.Errorf("configure REST API: %w", err)
 	}

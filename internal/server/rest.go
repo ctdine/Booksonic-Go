@@ -17,14 +17,17 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ctdine/Booksonic-Go/internal/auth"
+	"github.com/ctdine/Booksonic-Go/internal/bookmarks"
 	"github.com/ctdine/Booksonic-Go/internal/library"
 )
 
 type RESTHandler struct {
 	authenticator *auth.Authenticator
 	scanner       *library.Scanner
+	bookmarks     bookmarks.Store
 	logger        *log.Logger
 }
 
@@ -44,6 +47,7 @@ type apiResponse struct {
 	Directory     *directoryResponse     `json:"directory,omitempty" xml:"directory,omitempty"`
 	SearchResult  *searchResult2Response `json:"searchResult2,omitempty" xml:"searchResult2,omitempty"`
 	ScanStatus    *scanStatusResponse    `json:"scanStatus,omitempty" xml:"scanStatus,omitempty"`
+	Bookmarks     *bookmarksResponse     `json:"bookmarks,omitempty" xml:"bookmarks,omitempty"`
 }
 
 type apiError struct {
@@ -104,14 +108,30 @@ type scanStatusResponse struct {
 	Error    string `json:"error,omitempty" xml:"error,attr,omitempty"`
 }
 
-func NewRESTHandler(authenticator *auth.Authenticator, scanner *library.Scanner, logger *log.Logger) (*RESTHandler, error) {
+type bookmarksResponse struct {
+	Bookmark []apiBookmark `json:"bookmark,omitempty" xml:"bookmark,omitempty"`
+}
+
+type apiBookmark struct {
+	Position int64    `json:"position" xml:"position,attr"`
+	Username string   `json:"username,omitempty" xml:"username,attr,omitempty"`
+	Comment  string   `json:"comment,omitempty" xml:"comment,attr,omitempty"`
+	Created  string   `json:"created,omitempty" xml:"created,attr,omitempty"`
+	Changed  string   `json:"changed,omitempty" xml:"changed,attr,omitempty"`
+	Entry    apiEntry `json:"entry" xml:"entry"`
+}
+
+func NewRESTHandler(authenticator *auth.Authenticator, scanner *library.Scanner, bookmarkStore bookmarks.Store, logger *log.Logger) (*RESTHandler, error) {
 	if authenticator == nil {
 		return nil, errors.New("authenticator is required")
+	}
+	if bookmarkStore == nil {
+		return nil, errors.New("bookmark store is required")
 	}
 	if logger == nil {
 		logger = log.Default()
 	}
-	return &RESTHandler{authenticator: authenticator, scanner: scanner, logger: logger}, nil
+	return &RESTHandler{authenticator: authenticator, scanner: scanner, bookmarks: bookmarkStore, logger: logger}, nil
 }
 
 func (h *RESTHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -174,6 +194,12 @@ func (h *RESTHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.getCoverArt(w, r)
 	case "stream":
 		h.stream(w, r, format)
+	case "getBookmarks":
+		h.getBookmarks(w, r, format, user.Username)
+	case "createBookmark":
+		h.createBookmark(w, r, format, user.Username)
+	case "deleteBookmark":
+		h.deleteBookmark(w, r, format, user.Username)
 	case "startScan":
 		if !user.Admin {
 			h.writeFailed(w, format, 50, "Not authorized to start a library scan")
@@ -206,7 +232,8 @@ func restEndpoint(path string) (string, bool) {
 		return "", false
 	}
 	switch endpoint {
-	case "ping", "getMusicFolders", "getIndexes", "getMusicDirectory", "search2", "getCoverArt", "stream", "startScan", "getScanStatus":
+	case "ping", "getMusicFolders", "getIndexes", "getMusicDirectory", "search2", "getCoverArt", "stream",
+		"getBookmarks", "createBookmark", "deleteBookmark", "startScan", "getScanStatus":
 		return endpoint, true
 	default:
 		return "", false
@@ -522,6 +549,84 @@ func (h *RESTHandler) stream(w http.ResponseWriter, r *http.Request, format stri
 	}
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	http.ServeContent(w, r, item.Name, info.ModTime(), file)
+}
+
+func (h *RESTHandler) getBookmarks(w http.ResponseWriter, r *http.Request, format, username string) {
+	saved, err := h.bookmarks.ListBookmarks(r.Context(), username)
+	if err != nil {
+		h.internalError(w, "list bookmarks", err)
+		return
+	}
+	response := apiResponse{Status: "ok", Bookmarks: &bookmarksResponse{Bookmark: []apiBookmark{}}}
+	for _, bookmark := range saved {
+		entry, err := h.childEntry(r.Context(), bookmark.Item)
+		if err != nil {
+			h.internalError(w, "build bookmarked chapter", err)
+			return
+		}
+		response.Bookmarks.Bookmark = append(response.Bookmarks.Bookmark, apiBookmark{
+			Position: bookmark.PositionMillis,
+			Username: username,
+			Comment:  bookmark.Comment,
+			Created:  bookmark.Created.Format(time.RFC3339),
+			Changed:  bookmark.Changed.Format(time.RFC3339),
+			Entry:    entry,
+		})
+	}
+	h.writeResponse(w, format, response)
+}
+
+func (h *RESTHandler) createBookmark(w http.ResponseWriter, r *http.Request, format, username string) {
+	id, err := requiredID(r.URL.Query(), "id")
+	if err != nil {
+		h.writeFailed(w, format, 10, "A valid chapter ID is required")
+		return
+	}
+	positionText := r.URL.Query().Get("position")
+	if positionText == "" {
+		h.writeFailed(w, format, 10, "A position is required")
+		return
+	}
+	position, err := strconv.ParseInt(positionText, 10, 64)
+	if err != nil || position < 0 {
+		h.writeFailed(w, format, 10, "Position must be a non-negative number")
+		return
+	}
+	if h.scanner == nil {
+		h.writeFailed(w, format, 70, "Chapter not found")
+		return
+	}
+	item, err := h.scanner.ItemByID(r.Context(), id)
+	if errors.Is(err, library.ErrItemNotFound) {
+		h.writeFailed(w, format, 70, "Chapter not found")
+		return
+	}
+	if err != nil {
+		h.internalError(w, "find bookmark chapter", err)
+		return
+	}
+	if item.IsDir {
+		h.writeFailed(w, format, 70, "Chapter not found")
+		return
+	}
+	if err := h.bookmarks.CreateOrUpdateBookmark(r.Context(), username, id, position, r.URL.Query().Get("comment")); err != nil {
+		h.internalError(w, "create bookmark", err)
+		return
+	}
+	h.writeResponse(w, format, apiResponse{Status: "ok"})
+}
+
+func (h *RESTHandler) deleteBookmark(w http.ResponseWriter, r *http.Request, format, username string) {
+	id, err := requiredID(r.URL.Query(), "id")
+	if err != nil {
+		h.writeFailed(w, format, 10, "A valid chapter ID is required")
+		return
+	}
+	if err := h.bookmarks.DeleteBookmark(r.Context(), username, id); err != nil {
+		h.internalError(w, "delete bookmark", err)
+		return
+	}
+	h.writeResponse(w, format, apiResponse{Status: "ok"})
 }
 
 func (h *RESTHandler) writeFallbackCover(w http.ResponseWriter) {

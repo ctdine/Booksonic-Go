@@ -363,6 +363,70 @@ func TestStreamServesAudioAndHonorsByteRanges(t *testing.T) {
 	}
 }
 
+func TestBookmarkCreateGetAndDelete(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "chapter.mp3"), []byte("audio"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	handler, _ := newTestHandlerWithLibrary(t, root)
+
+	indexResult := request(handler, http.MethodGet, "/rest/getIndexes?u=listener&p=test-password&f=json")
+	var indexesEnvelope responseEnvelope
+	if err := json.Unmarshal(indexResult.Body.Bytes(), &indexesEnvelope); err != nil {
+		t.Fatal(err)
+	}
+	if indexResult.Code != http.StatusOK || indexesEnvelope.Response.Indexes == nil || len(indexesEnvelope.Response.Indexes.Child) != 1 {
+		t.Fatalf("getIndexes response: HTTP %d, %+v", indexResult.Code, indexesEnvelope.Response)
+	}
+	id := indexesEnvelope.Response.Indexes.Child[0].ID
+
+	getBefore := request(handler, http.MethodGet, "/rest/getBookmarks?u=listener&p=test-password&f=json")
+	var beforeEnvelope responseEnvelope
+	if err := json.Unmarshal(getBefore.Body.Bytes(), &beforeEnvelope); err != nil {
+		t.Fatal(err)
+	}
+	if getBefore.Code != http.StatusOK || beforeEnvelope.Response.Bookmarks == nil || len(beforeEnvelope.Response.Bookmarks.Bookmark) != 0 {
+		t.Fatalf("unexpected bookmarks before create: HTTP %d, %+v", getBefore.Code, beforeEnvelope.Response)
+	}
+
+	create := request(handler, http.MethodGet, fmt.Sprintf(
+		"/rest/createBookmark?u=listener&p=test-password&f=json&id=%d&position=750&comment=apitest",
+		id,
+	))
+	if create.Code != http.StatusOK {
+		t.Fatalf("create bookmark status = %d: %s", create.Code, create.Body.String())
+	}
+
+	getAfter := request(handler, http.MethodGet, "/rest/getBookmarks?u=listener&p=test-password&f=json")
+	var afterEnvelope responseEnvelope
+	if err := json.Unmarshal(getAfter.Body.Bytes(), &afterEnvelope); err != nil {
+		t.Fatal(err)
+	}
+	if getAfter.Code != http.StatusOK || afterEnvelope.Response.Bookmarks == nil ||
+		len(afterEnvelope.Response.Bookmarks.Bookmark) != 1 ||
+		afterEnvelope.Response.Bookmarks.Bookmark[0].Position != 750 ||
+		afterEnvelope.Response.Bookmarks.Bookmark[0].Entry.ID != id {
+		t.Fatalf("unexpected bookmark after create: HTTP %d, %+v", getAfter.Code, afterEnvelope.Response)
+	}
+
+	del := request(handler, http.MethodGet, fmt.Sprintf(
+		"/rest/deleteBookmark?u=listener&p=test-password&f=json&id=%d",
+		id,
+	))
+	if del.Code != http.StatusOK {
+		t.Fatalf("delete bookmark status = %d: %s", del.Code, del.Body.String())
+	}
+	getDeleted := request(handler, http.MethodGet, "/rest/getBookmarks?u=listener&p=test-password&f=json")
+	var deletedEnvelope responseEnvelope
+	if err := json.Unmarshal(getDeleted.Body.Bytes(), &deletedEnvelope); err != nil {
+		t.Fatal(err)
+	}
+	if getDeleted.Code != http.StatusOK || deletedEnvelope.Response.Bookmarks == nil ||
+		len(deletedEnvelope.Response.Bookmarks.Bookmark) != 0 {
+		t.Fatalf("deleted bookmark remained: HTTP %d, %+v", getDeleted.Code, deletedEnvelope.Response)
+	}
+}
+
 func newTestHandler(t *testing.T) (http.Handler, *auth.Authenticator) {
 	return newTestHandlerWithLibrary(t, "")
 }
@@ -404,7 +468,7 @@ func newTestHandlerWithLibrary(t *testing.T, libraryRoot string) (http.Handler, 
 			t.Fatal(err)
 		}
 	}
-	handler, err := NewRESTHandler(authenticator, scanner, log.New(io.Discard, "", 0))
+	handler, err := NewRESTHandler(authenticator, scanner, database, log.New(io.Discard, "", 0))
 	if err != nil {
 		t.Fatal(err)
 	}
