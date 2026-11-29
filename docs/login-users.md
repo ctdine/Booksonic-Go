@@ -5,7 +5,7 @@ scanning, author/book/chapter browsing, search, and audio streaming.
 
 ## Set up the server
 
-Building the server requires Go 1.21 or newer, CGO enabled, and a C compiler.
+Building the server requires Go 1.27.4 or newer, CGO enabled, and a C compiler.
 
 The server stores its database in `BOOKSONIC_DATA_DIR` (default: `./data`).
 This must be a writable data location, separate from the audiobook library.
