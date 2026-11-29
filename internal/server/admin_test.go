@@ -292,3 +292,20 @@ func TestAdminCookieSecureBehindProxy(t *testing.T) {
 		t.Fatal("administrator cookie is not secure behind the HTTPS proxy")
 	}
 }
+
+func TestAdminStylesheet(t *testing.T) {
+	handler, _, _ := newAdminTestHandler(t)
+	login := adminRequest(handler, http.MethodGet, "/admin/login", nil, nil)
+	if !strings.Contains(login.Body.String(), `href="/admin/style.css"`) {
+		t.Fatal("login page does not load the stylesheet")
+	}
+	policy := login.Header().Get("Content-Security-Policy")
+	if !strings.Contains(policy, "style-src 'self'") || strings.Contains(policy, "'unsafe-inline'") {
+		t.Fatalf("unexpected content security policy: %s", policy)
+	}
+	stylesheet := adminRequest(handler, http.MethodGet, "/admin/style.css", nil, nil)
+	if stylesheet.Code != http.StatusOK || !strings.HasPrefix(stylesheet.Header().Get("Content-Type"), "text/css") ||
+		!strings.Contains(stylesheet.Body.String(), ".login-page") {
+		t.Fatalf("stylesheet response: HTTP %d, Content-Type %q", stylesheet.Code, stylesheet.Header().Get("Content-Type"))
+	}
+}

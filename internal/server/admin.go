@@ -26,6 +26,9 @@ import (
 //go:embed admin.html
 var adminHTML string
 
+//go:embed admin.css
+var adminCSS string
+
 var adminTemplates = template.Must(template.New("admin").Parse(adminHTML))
 
 const (
@@ -80,10 +83,17 @@ func NewAdminHandler(authenticator *auth.Authenticator, manager *users.Manager, 
 }
 
 func (h *AdminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 
+	if r.URL.Path == "/admin/style.css" && r.Method == http.MethodGet {
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		if _, err := w.Write([]byte(adminCSS)); err != nil {
+			h.logger.Printf("serve administrator stylesheet: %v", err)
+		}
+		return
+	}
 	if r.URL.Path == "/admin" && r.Method == http.MethodGet {
 		http.Redirect(w, r, "/admin/", http.StatusSeeOther)
 		return

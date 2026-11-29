@@ -1,19 +1,43 @@
 {{define "login"}}
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Booksonic administrator login</title></head>
-<body>
-<main>
-  <h1>Administrator login</h1>
-  {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
-  {{if .Notice}}<p role="status">{{.Notice}}</p>{{end}}
-  <form method="post" action="/admin/login">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <p><label>Username <input name="username" autocomplete="username" required></label></p>
-    <p><label>Password <input type="password" name="password" autocomplete="current-password" required></label></p>
-    <button type="submit">Log in</button>
-  </form>
-</main>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in | Booksonic</title>
+  <link rel="stylesheet" href="/admin/style.css">
+</head>
+<body class="login-page">
+  <main class="login-shell">
+    <div class="login-intro">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+        <span class="brand-name">booksonic<span class="brand-dot">.</span></span>
+      </div>
+      <div class="login-intro-copy">
+        <p class="eyebrow eyebrow-light">YOUR AUDIOBOOK HOME</p>
+        <h1>Stories are better<br>when they're yours.</h1>
+        <p>A little space to manage the people and books in your listening library.</p>
+      </div>
+      <p class="login-intro-footer">A home for every chapter.</p>
+    </div>
+    <div class="login-content">
+      <div class="login-form-wrap">
+        <p class="eyebrow">WELCOME BACK</p>
+        <h2>Administrator login</h2>
+        <p class="section-description">Sign in to manage your Booksonic server.</p>
+        {{if .Error}}<p class="notice notice-error" role="alert">{{.Error}}</p>{{end}}
+        {{if .Notice}}<p class="notice notice-success" role="status">{{.Notice}}</p>{{end}}
+        <form class="form-stack login-form" method="post" action="/admin/login">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <label class="field">Username <input name="username" autocomplete="username" required></label>
+          <label class="field">Password <input type="password" name="password" autocomplete="current-password" required></label>
+          <button class="button button-primary button-full" type="submit">Log in <span aria-hidden="true">&rarr;</span></button>
+        </form>
+        <p class="login-help">Administrator access only</p>
+      </div>
+    </div>
+  </main>
 </body>
 </html>
 {{end}}
@@ -21,47 +45,111 @@
 {{define "dashboard"}}
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Booksonic administration</title></head>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Administration | Booksonic</title>
+  <link rel="stylesheet" href="/admin/style.css">
+</head>
 <body>
-<main>
-  <h1>Booksonic administration</h1>
-  <p>Logged in as {{.Username}}</p>
-  {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
-  {{if .Notice}}<p role="status">{{.Notice}}</p>{{end}}
+<div class="app-shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+      <span class="brand-name">booksonic<span class="brand-dot">.</span></span>
+    </div>
+    <p class="sidebar-label">ADMINISTRATION</p>
+    <nav class="sidebar-nav" aria-label="Administration">
+      <a href="#users" class="nav-link"><span class="nav-icon" aria-hidden="true">01</span> Users</a>
+      <a href="#library" class="nav-link"><span class="nav-icon" aria-hidden="true">02</span> Library scan</a>
+    </nav>
+    <div class="sidebar-footer">
+      <span class="sidebar-account-label">SIGNED IN AS</span>
+      <strong class="sidebar-username">{{.Username}}</strong>
+      <form method="post" action="/admin/logout">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <button class="button button-logout" type="submit">Log out <span aria-hidden="true">&rarr;</span></button>
+      </form>
+    </div>
+  </aside>
 
-  <h2>Users</h2>
-  <ul>{{range .Users}}<li>{{.Username}}{{if .Admin}} (administrator){{end}}</li>{{end}}</ul>
-  <h3>Add user</h3>
-  <form method="post" action="/admin/users/add">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <p><label>Username <input name="username" maxlength="64" required></label></p>
-    <p><label>Password <input type="password" name="password" autocomplete="new-password" required></label></p>
-    <p><label><input type="checkbox" name="admin" value="1"> Administrator</label></p>
-    <button type="submit">Add user</button>
-  </form>
-  <h3>Change password</h3>
-  <form method="post" action="/admin/users/password">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <p><label>User <select name="username" required>{{range .Users}}<option value="{{.Username}}">{{.Username}}</option>{{end}}</select></label></p>
-    <p><label>New password <input type="password" name="password" autocomplete="new-password" required></label></p>
-    <p><label>Confirm new password <input type="password" name="confirm" autocomplete="new-password" required></label></p>
-    <button type="submit">Change password</button>
-  </form>
-  <h2>Library scan</h2>
-  {{if .Configured}}
-    {{if .Scan.Scanning}}<p>Scan in progress. Items found: {{.Scan.Count}}.</p>{{else}}<p>Scan not running. Items found: {{.Scan.Count}}.</p>{{end}}
-    {{if .Scan.Error}}<p role="alert">{{.Scan.Error}}</p>{{end}}
-    <form method="post" action="/admin/scan">
-      <input type="hidden" name="csrf" value="{{.CSRF}}">
-      <button type="submit">Start library scan</button>
-    </form>
-    <p>Refresh this page to update the scan status.</p>
-  {{else}}<p>Library folder is not configured.</p>{{end}}
-  <form method="post" action="/admin/logout">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <button type="submit">Log out</button>
-  </form>
-</main>
+  <main class="main-content">
+    <header class="page-header">
+      <div>
+        <p class="eyebrow">YOUR CONTROL ROOM</p>
+        <h1>Booksonic administration</h1>
+        <p class="page-description">Manage your listeners and keep your library up to date.</p>
+      </div>
+      <div class="account-chip"><span class="account-dot" aria-hidden="true"></span> {{.Username}}</div>
+    </header>
+    {{if .Error}}<p class="notice notice-error" role="alert">{{.Error}}</p>{{end}}
+    {{if .Notice}}<p class="notice notice-success" role="status">{{.Notice}}</p>{{end}}
+
+    <section id="users" class="section">
+      <div class="section-heading">
+        <div><p class="eyebrow">PEOPLE</p><h2>Users</h2><p class="section-description">Everyone with access to your server.</p></div>
+        <span class="count-badge">{{len .Users}} {{if eq (len .Users) 1}}user{{else}}users{{end}}</span>
+      </div>
+      <div class="users-grid">
+        <div class="card user-list-card">
+          <div class="card-heading"><div><h3>Current users</h3><p>Your listening community.</p></div></div>
+          <ul class="user-list">
+            {{range .Users}}
+            <li class="user-row">
+              <span class="user-avatar" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8" r="3.2"></circle><path d="M5.5 19c.6-3.3 2.9-5 6.5-5s5.9 1.7 6.5 5"></path></svg></span>
+              <span class="user-name">{{.Username}}</span>
+              <span class="role-badge{{if .Admin}} role-admin{{end}}">{{if .Admin}}Administrator{{else}}Listener{{end}}</span>
+            </li>
+            {{end}}
+          </ul>
+        </div>
+        <div class="card">
+          <div class="card-heading"><div><h3>Add a user</h3><p>Create a listener account.</p></div><span class="card-icon" aria-hidden="true">+</span></div>
+          <form class="form-stack" method="post" action="/admin/users/add">
+            <input type="hidden" name="csrf" value="{{.CSRF}}">
+            <label class="field">Username <input name="username" maxlength="64" required></label>
+            <label class="field">Password <input type="password" name="password" autocomplete="new-password" required></label>
+            <label class="checkbox-field"><input type="checkbox" name="admin" value="1"> <span>Give administrator access</span></label>
+            <button class="button button-primary" type="submit">Add user <span aria-hidden="true">&rarr;</span></button>
+          </form>
+        </div>
+        <div class="card">
+          <div class="card-heading"><div><h3>Change password</h3><p>Set a new password for a user.</p></div><span class="card-icon card-icon-key" aria-hidden="true">#</span></div>
+          <form class="form-stack" method="post" action="/admin/users/password">
+            <input type="hidden" name="csrf" value="{{.CSRF}}">
+            <label class="field">User <select name="username" required>{{range .Users}}<option value="{{.Username}}">{{.Username}}</option>{{end}}</select></label>
+            <label class="field">New password <input type="password" name="password" autocomplete="new-password" required></label>
+            <label class="field">Confirm new password <input type="password" name="confirm" autocomplete="new-password" required></label>
+            <button class="button button-secondary" type="submit">Change password <span aria-hidden="true">&rarr;</span></button>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <section id="library" class="section">
+      <div class="section-heading"><div><p class="eyebrow">YOUR COLLECTION</p><h2>Library scan</h2><p class="section-description">Keep your audiobook collection in sync.</p></div></div>
+      <div class="card scan-card">
+        {{if .Configured}}
+          <div class="scan-details">
+            <span class="scan-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 5.5h16v13H4z"></path><path d="M8 5.5v13M12 9h5M12 12h5M12 15h3"></path></svg></span>
+            <div>
+              {{if .Scan.Scanning}}<h3>Scan in progress</h3><p>Scan in progress. Items found: {{.Scan.Count}}.</p>{{else}}<h3>Ready to scan</h3><p>Scan not running. Items found: {{.Scan.Count}}.</p>{{end}}
+              <p class="scan-hint">Refresh this page to update the scan status.</p>
+            </div>
+          </div>
+          <form method="post" action="/admin/scan">
+            <input type="hidden" name="csrf" value="{{.CSRF}}">
+            <button class="button button-secondary" type="submit">Start library scan <span aria-hidden="true">&rarr;</span></button>
+          </form>
+          {{if .Scan.Error}}<p class="notice notice-error scan-error" role="alert">{{.Scan.Error}}</p>{{end}}
+        {{else}}
+          <div><h3>Library not configured</h3><p class="section-description">Set a library folder before starting a scan.</p></div>
+        {{end}}
+      </div>
+    </section>
+    <footer class="page-footer">BOOKSONIC <span aria-hidden="true">&middot;</span> MADE FOR LISTENING</footer>
+  </main>
+</div>
 </body>
 </html>
 {{end}}
