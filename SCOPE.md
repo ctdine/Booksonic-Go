@@ -11,7 +11,7 @@
 - Scan and search the library.
 - Play audiobooks and resume where each user left off.
 - Display cover art.
-- Download books for offline listening in the client.
+- Download (offline listening): download books to listen offline in the client.
 - Provide a minimal administration web page to manage users and library
   folder locations; a full listening web interface is not required.
 - Work behind the existing Cloudflare address and Nginx Proxy Manager setup,
