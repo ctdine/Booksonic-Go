@@ -31,6 +31,8 @@ type RESTHandler struct {
 	scanner       *library.Scanner
 	bookmarks     bookmarks.Store
 	logger        *log.Logger
+	limits        StreamLimits
+	transfers     *transferLimiter
 }
 
 type responseEnvelope struct {
@@ -127,16 +129,30 @@ type apiBookmark struct {
 }
 
 func NewRESTHandler(authenticator *auth.Authenticator, scanner *library.Scanner, bookmarkStore bookmarks.Store, logger *log.Logger) (*RESTHandler, error) {
+	return NewRESTHandlerWithLimits(authenticator, scanner, bookmarkStore, DefaultStreamLimits(), logger)
+}
+
+func NewRESTHandlerWithLimits(authenticator *auth.Authenticator, scanner *library.Scanner, bookmarkStore bookmarks.Store, limits StreamLimits, logger *log.Logger) (*RESTHandler, error) {
 	if authenticator == nil {
 		return nil, errors.New("authenticator is required")
 	}
 	if bookmarkStore == nil {
 		return nil, errors.New("bookmark store is required")
 	}
+	if err := limits.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid server limits: %w", err)
+	}
 	if logger == nil {
 		logger = log.Default()
 	}
-	return &RESTHandler{authenticator: authenticator, scanner: scanner, bookmarks: bookmarkStore, logger: logger}, nil
+	return &RESTHandler{
+		authenticator: authenticator,
+		scanner:       scanner,
+		bookmarks:     bookmarkStore,
+		logger:        logger,
+		limits:        limits,
+		transfers:     newTransferLimiter(limits),
+	}, nil
 }
 
 func (h *RESTHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -198,9 +214,9 @@ func (h *RESTHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "getCoverArt":
 		h.getCoverArt(w, r)
 	case "stream":
-		h.serveAudio(w, r, format, false)
+		h.serveAudio(w, r, format, false, user.Username)
 	case "download":
-		h.serveAudio(w, r, format, true)
+		h.serveAudio(w, r, format, true, user.Username)
 	case "getBookmarks":
 		h.getBookmarks(w, r, format, user.Username)
 	case "createBookmark":
@@ -536,7 +552,7 @@ func (h *RESTHandler) getCoverArt(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, info.Name(), info.ModTime(), file)
 }
 
-func (h *RESTHandler) serveAudio(w http.ResponseWriter, r *http.Request, format string, download bool) {
+func (h *RESTHandler) serveAudio(w http.ResponseWriter, r *http.Request, format string, download bool, username string) {
 	id, err := requiredID(r.URL.Query(), "id")
 	if err != nil {
 		h.writeFailed(w, format, 10, "A valid chapter ID is required")
@@ -546,6 +562,13 @@ func (h *RESTHandler) serveAudio(w http.ResponseWriter, r *http.Request, format 
 		h.writeFailed(w, format, 70, "Chapter not found")
 		return
 	}
+	releaseStream := h.transfers.acquireStream(username)
+	if releaseStream == nil {
+		w.Header().Set("Retry-After", "30")
+		http.Error(w, "too many active audio streams", http.StatusServiceUnavailable)
+		return
+	}
+	defer releaseStream()
 	file, item, err := h.scanner.OpenAudioFile(r.Context(), id)
 	if errors.Is(err, library.ErrItemNotFound) {
 		h.writeFailed(w, format, 70, "Chapter not found")
@@ -580,6 +603,13 @@ func (h *RESTHandler) serveAudio(w http.ResponseWriter, r *http.Request, format 
 			return
 		}
 		if options != nil {
+			releaseTranscode := h.transfers.acquireTranscode(username)
+			if releaseTranscode == nil {
+				w.Header().Set("Retry-After", "30")
+				http.Error(w, "too many active audio transcodes", http.StatusServiceUnavailable)
+				return
+			}
+			defer releaseTranscode()
 			h.transcode(w, r, file, *options)
 			return
 		}

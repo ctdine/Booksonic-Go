@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -63,6 +64,10 @@ func serve() error {
 	if err != nil {
 		return fmt.Errorf("configure login: %w", err)
 	}
+	streamLimits, err := streamLimitsFromEnvironment()
+	if err != nil {
+		return err
+	}
 	var scanner *library.Scanner
 	if libraryDir := os.Getenv("BOOKSONIC_LIBRARY_DIR"); libraryDir != "" {
 		scanner, err = library.NewScanner(libraryDir, database, log.Default())
@@ -75,7 +80,7 @@ func serve() error {
 			}
 		}()
 	}
-	restHandler, err := server.NewRESTHandler(authenticator, scanner, database, log.Default())
+	restHandler, err := server.NewRESTHandlerWithLimits(authenticator, scanner, database, streamLimits, log.Default())
 	if err != nil {
 		return fmt.Errorf("configure REST API: %w", err)
 	}
@@ -101,12 +106,7 @@ func serve() error {
 	if address == "" {
 		address = ":4041"
 	}
-	httpServer := &http.Server{
-		Addr:              address,
-		Handler:           handler,
-		ReadHeaderTimeout: 5 * time.Second,
-		IdleTimeout:       60 * time.Second,
-	}
+	httpServer := newHTTPServer(address, handler, streamLimits.MaxHeaderBytes)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -130,6 +130,16 @@ func serve() error {
 			return fmt.Errorf("serve HTTP: %w", err)
 		}
 		return nil
+	}
+}
+
+func newHTTPServer(address string, handler http.Handler, maxHeaderBytes int) *http.Server {
+	return &http.Server{
+		Addr:              address,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    maxHeaderBytes,
 	}
 }
 
@@ -232,6 +242,42 @@ func openDatabase(ctx context.Context) (*store.SQLite, error) {
 		return nil, fmt.Errorf("open user database: %w", err)
 	}
 	return database, nil
+}
+
+func streamLimitsFromEnvironment() (server.StreamLimits, error) {
+	limits := server.DefaultStreamLimits()
+	settings := []struct {
+		name   string
+		target *int
+	}{
+		{"BOOKSONIC_MAX_STREAMS_PER_USER", &limits.MaxStreamsPerUser},
+		{"BOOKSONIC_MAX_STREAMS_TOTAL", &limits.MaxStreamsTotal},
+		{"BOOKSONIC_MAX_TRANSCODES_PER_USER", &limits.MaxTranscodesPerUser},
+		{"BOOKSONIC_MAX_TRANSCODES_TOTAL", &limits.MaxTranscodesTotal},
+		{"BOOKSONIC_MAX_HEADER_BYTES", &limits.MaxHeaderBytes},
+	}
+	for _, setting := range settings {
+		value := os.Getenv(setting.name)
+		if value == "" {
+			continue
+		}
+		parsed, err := strconv.Atoi(value)
+		if err != nil {
+			return server.StreamLimits{}, fmt.Errorf("%s must be a whole number: %w", setting.name, err)
+		}
+		*setting.target = parsed
+	}
+	if value := os.Getenv("BOOKSONIC_TRANSCODE_TIMEOUT"); value != "" {
+		timeout, err := time.ParseDuration(value)
+		if err != nil {
+			return server.StreamLimits{}, fmt.Errorf("BOOKSONIC_TRANSCODE_TIMEOUT must be a duration such as 8h: %w", err)
+		}
+		limits.TranscodeTimeout = timeout
+	}
+	if err := limits.Validate(); err != nil {
+		return server.StreamLimits{}, fmt.Errorf("invalid stream settings: %w", err)
+	}
+	return limits, nil
 }
 
 func credentialsFromEnvironment() (*auth.Credentials, error) {
