@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-11-29  
 **Scope:** Go server under `cmd/booksonic` and `internal/`. The repository also contains a separate, legacy Java/Airsonic application; Docker findings are scoped accordingly.  
-**Final validation:** `go test ./...`, `go test -race ./...`, `go vet ./...`, and `go build ./cmd/booksonic` passed. `govulncheck ./...` reported no vulnerabilities. `make apitest-new` passed twice in succession against an isolated test server. The Go Docker image rebuilt successfully and runs as UID 10001, exposing only port 4041. `gosec` 2.30.0 reported no new findings compared with the session-start baseline: findings decreased from 9 to 5. The remaining findings are pre-existing (Subsonic's required MD5 token, existing ID3/contrib file handling, and contrib file permissions). The latest GitHub Actions run available was successful but predates these local commits.
+**Final validation:** `go test ./...`, `go test -race ./...`, `go vet ./...`, and `go build ./cmd/booksonic` passed. `govulncheck ./...` reported no vulnerabilities. `make apitest-new` passed twice in succession against an isolated test server. The Go Docker image rebuilt successfully and runs as UID 10001, exposing only port 4041. `gosec` 2.30.0 reported no new findings compared with the session-start baseline: findings decreased from 9 to 5. The remaining findings are pre-existing (Subsonic's required MD5 token, existing ID3/contrib file handling, and contrib file permissions). GitHub Actions run `46260375984` passed for commit `77b6542b`.
 
 ## 1. Login and REST authentication
 
