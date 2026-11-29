@@ -309,6 +309,7 @@ func credentialsFromEnvironment() (*auth.Credentials, error) {
 }
 
 func credentialKeyFromFile(path string) (key []byte, returnErr error) {
+	// #nosec G703 G304 -- this path comes from operator configuration, not an HTTP request.
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("open file: %w", err)

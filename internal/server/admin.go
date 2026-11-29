@@ -396,6 +396,7 @@ func secureAdminCookie(r *http.Request) bool {
 }
 
 func (h *AdminHandler) setCookie(w http.ResponseWriter, r *http.Request, value string) {
+	// #nosec G124 -- all cookie protections are explicit; Secure depends on trusted HTTPS proxy headers.
 	http.SetCookie(w, &http.Cookie{
 		Name: adminCookieName, Value: value, Path: "/admin", HttpOnly: true,
 		Secure: secureAdminCookie(r), SameSite: http.SameSiteStrictMode,
@@ -404,6 +405,7 @@ func (h *AdminHandler) setCookie(w http.ResponseWriter, r *http.Request, value s
 }
 
 func (h *AdminHandler) clearCookie(w http.ResponseWriter, r *http.Request) {
+	// #nosec G124 -- all cookie protections are explicit; Secure depends on trusted HTTPS proxy headers.
 	http.SetCookie(w, &http.Cookie{
 		Name: adminCookieName, Value: "", Path: "/admin", HttpOnly: true,
 		Secure: secureAdminCookie(r), SameSite: http.SameSiteStrictMode, MaxAge: -1,
