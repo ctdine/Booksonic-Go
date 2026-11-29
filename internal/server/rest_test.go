@@ -432,6 +432,11 @@ func newTestHandler(t *testing.T) (http.Handler, *auth.Authenticator) {
 }
 
 func newTestHandlerWithLibrary(t *testing.T, libraryRoot string) (http.Handler, *auth.Authenticator) {
+	handler, authenticator, _ := newTestHandlerWithLibraryAndStore(t, libraryRoot)
+	return handler, authenticator
+}
+
+func newTestHandlerWithLibraryAndStore(t *testing.T, libraryRoot string) (http.Handler, *auth.Authenticator, *store.SQLite) {
 	t.Helper()
 	ctx := context.Background()
 	credentials, err := auth.NewCredentials(bytes.Repeat([]byte{7}, 32))
@@ -472,7 +477,7 @@ func newTestHandlerWithLibrary(t *testing.T, libraryRoot string) (http.Handler, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	return handler, authenticator
+	return handler, authenticator, database
 }
 
 func request(handler http.Handler, method, target string) *httptest.ResponseRecorder {

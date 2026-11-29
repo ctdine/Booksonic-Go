@@ -11,6 +11,7 @@ import (
 	"image/draw"
 	"image/png"
 	"log"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -140,9 +141,9 @@ func (h *RESTHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if r.Method != http.MethodGet && !(r.Method == http.MethodHead && endpoint == "stream") {
+	if r.Method != http.MethodGet && !(r.Method == http.MethodHead && (endpoint == "stream" || endpoint == "download")) {
 		allow := http.MethodGet
-		if endpoint == "stream" {
+		if endpoint == "stream" || endpoint == "download" {
 			allow += ", " + http.MethodHead
 		}
 		w.Header().Set("Allow", allow)
@@ -193,7 +194,9 @@ func (h *RESTHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "getCoverArt":
 		h.getCoverArt(w, r)
 	case "stream":
-		h.stream(w, r, format)
+		h.serveAudio(w, r, format, false)
+	case "download":
+		h.serveAudio(w, r, format, true)
 	case "getBookmarks":
 		h.getBookmarks(w, r, format, user.Username)
 	case "createBookmark":
@@ -232,7 +235,7 @@ func restEndpoint(path string) (string, bool) {
 		return "", false
 	}
 	switch endpoint {
-	case "ping", "getMusicFolders", "getIndexes", "getMusicDirectory", "search2", "getCoverArt", "stream",
+	case "ping", "getMusicFolders", "getIndexes", "getMusicDirectory", "search2", "getCoverArt", "stream", "download",
 		"getBookmarks", "createBookmark", "deleteBookmark", "startScan", "getScanStatus":
 		return endpoint, true
 	default:
@@ -518,7 +521,7 @@ func (h *RESTHandler) getCoverArt(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, info.Name(), info.ModTime(), file)
 }
 
-func (h *RESTHandler) stream(w http.ResponseWriter, r *http.Request, format string) {
+func (h *RESTHandler) serveAudio(w http.ResponseWriter, r *http.Request, format string, download bool) {
 	id, err := requiredID(r.URL.Query(), "id")
 	if err != nil {
 		h.writeFailed(w, format, 10, "A valid chapter ID is required")
@@ -534,7 +537,7 @@ func (h *RESTHandler) stream(w http.ResponseWriter, r *http.Request, format stri
 		return
 	}
 	if err != nil {
-		h.internalError(w, "open chapter for streaming", err)
+		h.internalError(w, "open chapter for transfer", err)
 		return
 	}
 	defer func() {
@@ -544,17 +547,27 @@ func (h *RESTHandler) stream(w http.ResponseWriter, r *http.Request, format stri
 	}()
 	info, err := file.Stat()
 	if err != nil {
-		h.internalError(w, "inspect chapter for streaming", err)
+		h.internalError(w, "inspect chapter for transfer", err)
 		return
 	}
-	options, err := parseTranscodeOptions(r.URL.Query(), item.Name)
-	if err != nil {
-		h.writeFailed(w, format, 10, err.Error())
-		return
-	}
-	if options != nil {
-		h.transcode(w, r, file, *options)
-		return
+	if download {
+		disposition := mime.FormatMediaType("attachment", map[string]string{"filename": info.Name()})
+		if disposition == "" {
+			h.internalError(w, "prepare download filename", errors.New("invalid download filename"))
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-download")
+		w.Header().Set("Content-Disposition", disposition)
+	} else {
+		options, err := parseTranscodeOptions(r.URL.Query(), item.Name)
+		if err != nil {
+			h.writeFailed(w, format, 10, err.Error())
+			return
+		}
+		if options != nil {
+			h.transcode(w, r, file, *options)
+			return
+		}
 	}
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	http.ServeContent(w, r, item.Name, info.ModTime(), file)

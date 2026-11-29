@@ -59,6 +59,10 @@ transcoded streams.
 Transcoded streams do not support HTTP byte ranges; raw streams still do. The
 server stops FFmpeg when the listener disconnects or after 12 hours.
 
+For offline listening, `/rest/download` returns the original chapter file as
+an attachment and supports byte-range requests. Whole-folder ZIP downloads
+are not supported.
+
 ## Check login and browsing with the API tests
 
 Start the Go server with `BOOKSONIC_LIBRARY_DIR` set, then set `BOOKSONIC_USER`
