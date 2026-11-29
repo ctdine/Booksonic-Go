@@ -170,6 +170,63 @@ func TestCoverArtSkipsSymlinksOutsideLibrary(t *testing.T) {
 	}
 }
 
+func TestOpenAudioFileValidatesPathBeforeOpening(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "library")
+	if err := os.MkdirAll(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	inside := filepath.Join(root, "chapter.mp3")
+	if err := os.WriteFile(inside, []byte("inside"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(base, "outside.mp3")
+	if err := os.WriteFile(outside, []byte("outside"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "linked.mp3")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	repository := &memoryRepository{items: []Item{
+		{ID: 1, Path: inside, Name: "chapter.mp3"},
+		{ID: 2, Path: link, Name: "linked.mp3"},
+	}}
+	scanner, err := NewScanner(root, repository, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	file, item, err := scanner.OpenAudioFile(context.Background(), 1)
+	if err != nil {
+		t.Fatalf("open chapter inside library: %v", err)
+	}
+	defer func() {
+		if err := file.Close(); err != nil {
+			t.Errorf("close chapter: %v", err)
+		}
+	}()
+	if item.ID != 1 {
+		t.Fatalf("opened item ID = %d, want 1", item.ID)
+	}
+	content, err := io.ReadAll(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(content) != "inside" {
+		t.Fatalf("opened content = %q, want inside", content)
+	}
+
+	outsideFile, _, err := scanner.OpenAudioFile(context.Background(), 2)
+	if outsideFile != nil {
+		_ = outsideFile.Close()
+		t.Fatal("opened an audio file through a symlink outside the library")
+	}
+	if err == nil {
+		t.Fatal("outside symlink returned no error")
+	}
+}
+
 func TestScanHonorsCancelledContext(t *testing.T) {
 	root := t.TempDir()
 	repository := &memoryRepository{}

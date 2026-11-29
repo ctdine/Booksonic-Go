@@ -98,6 +98,56 @@ func (s *Scanner) ItemByID(ctx context.Context, id int64) (Item, error) {
 	return s.repository.ItemByID(ctx, id)
 }
 
+func (s *Scanner) OpenAudioFile(ctx context.Context, id int64) (*os.File, Item, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, Item{}, err
+	}
+	item, err := s.repository.ItemByID(ctx, id)
+	if err != nil {
+		return nil, Item{}, err
+	}
+	if item.IsDir || !isAudioFile(item.Path) {
+		return nil, Item{}, ErrItemNotFound
+	}
+	path, err := resolveInside(s.root, item.Path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, Item{}, ErrItemNotFound
+		}
+		return nil, Item{}, fmt.Errorf("validate audio file path %q: %w", item.Path, err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, Item{}, ErrItemNotFound
+		}
+		return nil, Item{}, fmt.Errorf("inspect audio file %q: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, Item{}, ErrItemNotFound
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, Item{}, err
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, Item{}, ErrItemNotFound
+		}
+		return nil, Item{}, fmt.Errorf("open audio file %q: %w", path, err)
+	}
+	openedInfo, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return nil, Item{}, fmt.Errorf("inspect opened audio file %q: %w", path, err)
+	}
+	if !openedInfo.Mode().IsRegular() {
+		_ = file.Close()
+		return nil, Item{}, ErrItemNotFound
+	}
+	return file, item, nil
+}
+
 func (s *Scanner) Children(ctx context.Context, id int64) ([]Item, error) {
 	return s.repository.Children(ctx, id)
 }
