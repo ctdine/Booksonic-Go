@@ -94,7 +94,7 @@ func (s *Scanner) Start() error {
 		s.status.Scanning = false
 		if err != nil {
 			s.status.Error = "Library scan failed; check the server logs."
-			s.logger.Printf("scan library: %v", err)
+			s.logger.Printf("scan library: %s", s.redactLibraryPath(err.Error()))
 		}
 		s.mu.Unlock()
 	}()
@@ -154,7 +154,7 @@ func (s *Scanner) OpenAudioFile(ctx context.Context, id int64) (*os.File, Item, 
 	}
 	relativePath, err := s.RelativePath(item)
 	if err != nil {
-		return nil, Item{}, fmt.Errorf("validate audio file path %q: %w", item.Path, err)
+		return nil, Item{}, fmt.Errorf("validate audio file path: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, Item{}, err
@@ -164,12 +164,12 @@ func (s *Scanner) OpenAudioFile(ctx context.Context, id int64) (*os.File, Item, 
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, Item{}, ErrItemNotFound
 		}
-		return nil, Item{}, fmt.Errorf("open audio file %q: %w", item.Path, err)
+		return nil, Item{}, fmt.Errorf("open audio file %q: %w", relativePath, err)
 	}
 	openedInfo, err := file.Stat()
 	if err != nil {
 		_ = file.Close()
-		return nil, Item{}, fmt.Errorf("inspect opened audio file %q: %w", item.Path, err)
+		return nil, Item{}, fmt.Errorf("inspect opened audio file %q: %w", relativePath, err)
 	}
 	if !openedInfo.Mode().IsRegular() {
 		_ = file.Close()
@@ -228,19 +228,19 @@ func (s *Scanner) OpenCoverArt(ctx context.Context, id int64) (*os.File, string,
 		}
 		relativeDirectory, err := s.relativePath(directory, true)
 		if err != nil {
-			return nil, "", fmt.Errorf("validate cover art directory %q: %w", directory, err)
+			return nil, "", fmt.Errorf("validate cover art directory: %w", err)
 		}
 		directoryFile, err := s.rootFS.Open(relativeDirectory)
 		if err != nil {
-			return nil, "", fmt.Errorf("open cover art directory %q: %w", directory, err)
+			return nil, "", fmt.Errorf("open cover art directory %q: %w", relativeDirectory, err)
 		}
 		entries, readErr := directoryFile.ReadDir(-1)
 		closeErr := directoryFile.Close()
 		if readErr != nil {
-			return nil, "", fmt.Errorf("read cover art directory %q: %w", directory, errors.Join(readErr, closeErr))
+			return nil, "", fmt.Errorf("read cover art directory %q: %w", relativeDirectory, errors.Join(readErr, closeErr))
 		}
 		if closeErr != nil {
-			return nil, "", fmt.Errorf("close cover art directory %q: %w", directory, closeErr)
+			return nil, "", fmt.Errorf("close cover art directory %q: %w", relativeDirectory, closeErr)
 		}
 		sort.Slice(entries, func(i, j int) bool {
 			left, right := coverArtRank(entries[i].Name()), coverArtRank(entries[j].Name())
@@ -385,7 +385,11 @@ func (s *Scanner) scan(ctx context.Context) error {
 
 		metadata, err := readID3(resolved)
 		if err != nil {
-			s.logger.Printf("read audio tags for %q: %v", resolved, err)
+			relativePath, relativeErr := filepath.Rel(s.root, resolved)
+			if relativeErr != nil {
+				relativePath = filepath.Base(resolved)
+			}
+			s.logger.Printf("read audio tags for %q: %s", filepath.ToSlash(relativePath), s.redactLibraryPath(err.Error()))
 		}
 		if metadata.Title != "" {
 			item.Title = metadata.Title
@@ -435,6 +439,10 @@ func (s *Scanner) setCount(count int) {
 	s.mu.Lock()
 	s.status.Count = count
 	s.mu.Unlock()
+}
+
+func (s *Scanner) redactLibraryPath(message string) string {
+	return strings.ReplaceAll(message, s.root, "<library>")
 }
 
 func resolveInside(root, path string) (string, error) {

@@ -164,6 +164,33 @@ func TestScanReadsTaggedAudioAndSkipsOutsideSymlinks(t *testing.T) {
 	}
 }
 
+func TestScanLogsAudioErrorsWithoutAbsoluteLibraryPaths(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "private-library")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	chapter := filepath.Join(root, "broken.mp3")
+	if err := os.WriteFile(chapter, []byte{'I', 'D', '3', 4, 0, 0, 0, 0, 0, 16}, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	var logOutput strings.Builder
+	scanner, err := NewScanner(root, &memoryRepository{}, log.New(&logOutput, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanupScanner(t, scanner)
+	if err := scanner.Scan(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logOutput.String(), "read audio tags") {
+		t.Fatalf("scan log does not include the expected diagnostic: %q", logOutput.String())
+	}
+	if strings.Contains(logOutput.String(), root) {
+		t.Fatalf("scan log exposed the absolute library path: %q", logOutput.String())
+	}
+}
+
 func TestScannerRequiresExistingDirectory(t *testing.T) {
 	repository := &memoryRepository{}
 	if _, err := NewScanner(filepath.Join(t.TempDir(), "missing"), repository, nil); err == nil {
