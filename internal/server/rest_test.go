@@ -217,6 +217,73 @@ func TestBrowseAndSearchCatalogEntries(t *testing.T) {
 	}
 }
 
+func TestDownloadChapterListsFileSuffix(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "Part.mp3"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "Chapter.MP3"), []byte("audio"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	handler, _ := newTestHandlerWithLibrary(t, root)
+	folders := request(handler, http.MethodGet, "/rest/getMusicFolders?u=listener&p=test-password&f=json")
+	var folderResponse responseEnvelope
+	if err := json.Unmarshal(folders.Body.Bytes(), &folderResponse); err != nil {
+		t.Fatal(err)
+	}
+	if folderResponse.Response.MusicFolders == nil || len(folderResponse.Response.MusicFolders.MusicFolder) != 1 {
+		t.Fatalf("unexpected folders: %s", folders.Body.String())
+	}
+	id := folderResponse.Response.MusicFolders.MusicFolder[0].ID
+
+	for _, format := range []string{"json", "xml"} {
+		t.Run(format, func(t *testing.T) {
+			response := request(handler, http.MethodGet, fmt.Sprintf(
+				"/rest/getMusicDirectory?u=listener&p=test-password&id=%d&f=%s", id, format))
+			var result struct {
+				Directory struct {
+					Children []struct {
+						Title  string `json:"title" xml:"title,attr"`
+						Suffix string `json:"suffix" xml:"suffix,attr"`
+					} `json:"child" xml:"child"`
+				} `json:"directory" xml:"directory"`
+			}
+			var err error
+			if format == "json" {
+				var envelope struct {
+					Response json.RawMessage `json:"subsonic-response"`
+				}
+				err = json.Unmarshal(response.Body.Bytes(), &envelope)
+				if err == nil {
+					err = json.Unmarshal(envelope.Response, &result)
+				}
+			} else {
+				err = xml.Unmarshal(response.Body.Bytes(), &result)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if response.Code != http.StatusOK || len(result.Directory.Children) != 2 {
+				t.Fatalf("unexpected directory response: HTTP %d: %s", response.Code, response.Body.String())
+			}
+			for _, child := range result.Directory.Children {
+				switch child.Title {
+				case "Chapter":
+					if child.Suffix != "mp3" {
+						t.Errorf("chapter suffix = %q, want mp3", child.Suffix)
+					}
+				case "Part.mp3":
+					if child.Suffix != "" {
+						t.Errorf("directory suffix = %q, want none", child.Suffix)
+					}
+				default:
+					t.Errorf("unexpected child title %q", child.Title)
+				}
+			}
+		})
+	}
+}
+
 func TestCoverArtIsListedAndServedFromLibrary(t *testing.T) {
 	root := t.TempDir()
 	book := filepath.Join(root, "Alex Example", "The Quiet Voyage")

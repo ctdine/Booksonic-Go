@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -63,6 +64,7 @@ type apiEntry struct {
 	Artist   string `json:"artist,omitempty" xml:"artist,attr,omitempty"`
 	Album    string `json:"album,omitempty" xml:"album,attr,omitempty"`
 	CoverArt string `json:"coverArt,omitempty" xml:"coverArt,attr,omitempty"`
+	Suffix   string `json:"suffix,omitempty" xml:"suffix,attr,omitempty"`
 	IsDir    bool   `json:"isDir" xml:"isDir,attr"`
 	Track    *int   `json:"track,omitempty" xml:"track,attr,omitempty"`
 }
@@ -476,6 +478,9 @@ func (h *RESTHandler) childEntry(ctx context.Context, item library.Item) (apiEnt
 		Album:  item.Album,
 		IsDir:  item.IsDir,
 		Track:  item.Track,
+	}
+	if !item.IsDir {
+		entry.Suffix = strings.ToLower(strings.TrimPrefix(filepath.Ext(item.Name), "."))
 	}
 	if h.scanner == nil {
 		return entry, nil
