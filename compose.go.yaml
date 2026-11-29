@@ -1,0 +1,18 @@
+services:
+  booksonic-go:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    user: "10001:10001"
+    ports:
+      - "127.0.0.1:4041:4041"
+    environment:
+      BOOKSONIC_ADDR: "0.0.0.0:4041"
+      BOOKSONIC_DATA_DIR: /data
+      BOOKSONIC_LIBRARY_DIR: /library
+      BOOKSONIC_CREDENTIAL_KEY_FILE: /run/secrets/credential-key
+    volumes:
+      - ./data-go:/data
+      - ${BOOKSONIC_LIBRARY_PATH:?Set BOOKSONIC_LIBRARY_PATH to your audiobook folder}:/library:ro
+      - ./secrets/booksonic-credential-key:/run/secrets/credential-key:ro
