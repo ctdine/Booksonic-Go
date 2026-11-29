@@ -547,6 +547,15 @@ func (h *RESTHandler) stream(w http.ResponseWriter, r *http.Request, format stri
 		h.internalError(w, "inspect chapter for streaming", err)
 		return
 	}
+	options, err := parseTranscodeOptions(r.URL.Query(), item.Name)
+	if err != nil {
+		h.writeFailed(w, format, 10, err.Error())
+		return
+	}
+	if options != nil {
+		h.transcode(w, r, file, *options)
+		return
+	}
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	http.ServeContent(w, r, item.Name, info.ModTime(), file)
 }

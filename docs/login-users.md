@@ -1,8 +1,7 @@
 # Go server login, users, and library scan
 
 The Go server provides Subsonic login checks, local user management, library
-scanning, author/book/chapter browsing, and search across those entries.
-Playback is not connected yet.
+scanning, author/book/chapter browsing, search, and audio streaming.
 
 ## Set up the server
 
@@ -48,11 +47,24 @@ or its parent folder (for example, `cover.jpg`); a generic image is returned
 when no artwork is available. Plain-password login sends the password over
 the connection, so use HTTPS when connecting through a network.
 
+## Audio transcoding
+
+Install FFmpeg with the `libmp3lame` and `libopus` encoders and make `ffmpeg`
+available on the server's `PATH`. Clients can request `format=mp3` or
+`format=opus`, and can use `maxBitRate` (in kbps) to limit the output. Without
+a requested format, limit, or time offset, the original audio is streamed;
+`format=raw` always streams the original. MP3 is the default when only a
+bitrate limit or time offset is requested. `timeOffset` seeks in seconds for
+transcoded streams.
+Transcoded streams do not support HTTP byte ranges; raw streams still do. The
+server stops FFmpeg when the listener disconnects or after 12 hours.
+
 ## Check login and browsing with the API tests
 
 Start the Go server with `BOOKSONIC_LIBRARY_DIR` set, then set `BOOKSONIC_USER`
 and `BOOKSONIC_PASSWORD` for an administrator test account and run
-`make apitest-new`. It checks login, scanning, folder browsing, and search
-against `http://localhost:4041`; it does not run the old server or modify the
-API test files. The full `make apitest` target remains for later, once playback
-and other endpoints are implemented.
+`make apitest-new`. It checks transcoding with FFmpeg, then checks login,
+scanning, folder browsing, search, and bookmarks against
+`http://localhost:4041`; it does not run the old server or modify the API test
+files. The full `make apitest` target remains for later, once other endpoints
+are implemented.
