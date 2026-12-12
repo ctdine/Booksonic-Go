@@ -7,7 +7,7 @@
 | # | Severity | File | Lines | Vulnerability | Confidence | Status |
 |---|----------|------|-------|---------------|------------|--------|
 | 1 | 🟠 HIGH | `cmd/booksonic/main.go`; `internal/server/rest.go` | 77-92; 167-172 | Credentials and reusable tokens could be sent over cleartext HTTP by default | 9/10 | Fixed: default listener is loopback |
-| 2 | 🟡 MEDIUM | `cmd/booksonic/main.go`; `internal/server/transcode.go` | 81-86; 20, 81-135 | No global request or concurrent stream/transcode cap; resource exhaustion is possible | 7/10 | Open |
+| 2 | 🟡 MEDIUM | `internal/server/rest.go`; `internal/server/transcode.go` | 34, 130-145, 546-561; 20 | No global concurrent stream/transcode cap; resource exhaustion is possible | 7/10 | Fixed: eight concurrent audio transfers maximum |
 | 3 | ⚪ LOW | `install/docker/Dockerfile` | 1-3, 25-37 | Legacy Java image does not declare a non-root user; this is not a Go-server image | 8/10 | Not changed |
 
 ## Findings
@@ -24,10 +24,11 @@
 ### 2. Unbounded concurrent requests can exhaust server resources
 
 **Severity:** Medium  
-**Files:** `cmd/booksonic/main.go:81-86`; `internal/server/transcode.go:20,81-135`  
+**Files:** `internal/server/rest.go:29-39,130-145,546-561`; `internal/server/transcode.go:20`
 **Confidence:** 7/10  
-**Abuse:** The HTTP server has header and idle timeouts, but no global request or concurrent stream/transcode cap. A client able to authenticate (or otherwise make requests) can open many raw streams or transcodes concurrently, consuming file descriptors, CPU, memory, and subprocess capacity. A transcode can run for up to 12 hours; raw streams have no application-level duration cap.  
-**Suggested fix:** Add configurable global and per-user concurrency limits for streams and transcodes, and apply reasonable duration/resource limits to raw streams and transcodes.
+**Status:** Fixed. `RESTHandler` limits the process to eight concurrent audio streams/downloads; further requests receive HTTP 503 until a slot is available. `TestConcurrentAudioTransfersAreLimited` exercises the full-limit behavior. The cap is global to the handler/process and is not configurable or per-user.
+**Abuse before fix:** The HTTP server had header and idle timeouts, but no global request or concurrent stream/transcode cap. A client able to authenticate (or otherwise make requests) could open many raw streams or transcodes concurrently, consuming file descriptors, CPU, memory, and subprocess capacity. A transcode can run for up to 12 hours; raw streams have no application-level duration cap.
+**Suggested fix:** A global concurrency cap has been added. Consider per-user limits and reasonable duration/resource limits if the deployment threat model requires them.
 
 ### 3. Legacy Java Docker image runs without a declared non-root user
 
@@ -72,8 +73,8 @@ REST responses are encoded as JSON or XML (`internal/server/rest.go:711-731`). N
 
 ### 7. Limits: request size, login attempts, number of streams
 
-**Verdict:** Login attempts are throttled, but there is no global request or concurrent stream/transcode cap (Finding 2).  
-Login attempts are limited to five failures per client-address/username key for one minute, with an in-memory cap of 4,096 attempt entries (`internal/auth/login.go:51-55,69-120`). The HTTP server sets a five-second header timeout and a 60-second idle timeout (`cmd/booksonic/main.go:81-86`). There is no global request limit or concurrent stream/transcode cap. Transcoding can run up to 12 hours; raw streams have no application-level duration cap. The login throttle is per source address and can be distributed across addresses.
+**Verdict:** Login attempts are throttled and concurrent audio transfers are capped globally at eight (Finding 2); no global request-size limit was found.
+Login attempts are limited to five failures per client-address/username key for one minute, with an in-memory cap of 4,096 attempt entries (`internal/auth/login.go:51-55,69-120`). The HTTP server sets a five-second header timeout and a 60-second idle timeout (`cmd/booksonic/main.go:81-86`). The handler limits active audio streams/downloads to eight per process and returns HTTP 503 above capacity. Transcoding can run up to 12 hours; raw streams have no application-level duration cap. The login throttle is per source address and can be distributed across addresses.
 
 ### 8. Errors and logs: do they leak passwords, tokens or file paths?
 
@@ -107,4 +108,6 @@ The advisories are in the standard library, not the required third-party module.
 
 ## Verification
 
-`go test ./...` passed during the original audit. Remediation tests and validation are recorded with the corresponding finding status above and below as they are completed.
+- `TestDefaultListenAddressIsLoopback` and `TestConcurrentAudioTransfersAreLimited` both passed after their fixes; each failed before its corresponding fix.
+- `go test -race ./...`, `go vet ./...`, and `go build ./cmd/booksonic` passed locally.
+- GitHub Actions has not run on these commits because they have not been pushed.

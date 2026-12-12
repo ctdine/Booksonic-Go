@@ -17,7 +17,10 @@ import (
 	"time"
 )
 
-const transcodeTimeout = 12 * time.Hour
+const (
+	maxConcurrentAudioTransfers = 8
+	transcodeTimeout            = 12 * time.Hour
+)
 
 type transcodeOptions struct {
 	format  string

@@ -18,7 +18,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/ctdine/Booksonic-Go/internal/auth"
 	"github.com/ctdine/Booksonic-Go/internal/library"
@@ -497,6 +499,89 @@ func TestStreamServesAudioAndHonorsByteRanges(t *testing.T) {
 	if head.Code != http.StatusOK || head.Body.Len() != 0 {
 		t.Fatalf("HEAD stream returned HTTP %d with %d body bytes", head.Code, head.Body.Len())
 	}
+}
+
+func TestConcurrentAudioTransfersAreLimited(t *testing.T) {
+	root := t.TempDir()
+	content := bytes.Repeat([]byte("abcd"), 64)
+	if err := os.WriteFile(filepath.Join(root, "chapter.mp3"), content, 0600); err != nil {
+		t.Fatal(err)
+	}
+	handler, _ := newTestHandlerWithLibrary(t, root)
+	restHandler := handler.(*RESTHandler)
+
+	indexResponse := request(handler, http.MethodGet, "/rest/getIndexes?u=listener&p=test-password&f=json")
+	var indexes responseEnvelope
+	if err := json.Unmarshal(indexResponse.Body.Bytes(), &indexes); err != nil {
+		t.Fatal(err)
+	}
+	if indexes.Response.Indexes == nil || len(indexes.Response.Indexes.Child) != 1 {
+		t.Fatalf("getIndexes response: %s", indexResponse.Body.String())
+	}
+	target := fmt.Sprintf("/rest/stream?id=%d&format=raw&u=listener&p=test-password", indexes.Response.Indexes.Child[0].ID)
+
+	const activeTransfers = 8
+	release := make(chan struct{})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	entered := make(chan struct{}, activeTransfers)
+	done := make(chan struct{}, activeTransfers)
+	for i := 0; i < activeTransfers; i++ {
+		go func() {
+			writer := &blockingAudioWriter{
+				header:  make(http.Header),
+				entered: entered,
+				release: release,
+			}
+			restHandler.ServeHTTP(writer, httptest.NewRequest(http.MethodGet, target, nil))
+			done <- struct{}{}
+		}()
+	}
+	for i := 0; i < activeTransfers; i++ {
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("audio transfers did not start")
+		}
+	}
+
+	rejected := request(handler, http.MethodGet, target)
+	if rejected.Code != http.StatusServiceUnavailable {
+		t.Fatalf("transfer at capacity returned HTTP %d, want %d", rejected.Code, http.StatusServiceUnavailable)
+	}
+
+	close(release)
+	for i := 0; i < activeTransfers; i++ {
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("active audio transfer did not finish")
+		}
+	}
+}
+
+type blockingAudioWriter struct {
+	header  http.Header
+	entered chan<- struct{}
+	release <-chan struct{}
+	once    sync.Once
+}
+
+func (w *blockingAudioWriter) Header() http.Header { return w.header }
+
+func (*blockingAudioWriter) WriteHeader(int) {}
+
+func (w *blockingAudioWriter) Write(p []byte) (int, error) {
+	w.once.Do(func() {
+		w.entered <- struct{}{}
+		<-w.release
+	})
+	return len(p), nil
 }
 
 func TestBookmarkCreateGetAndDelete(t *testing.T) {

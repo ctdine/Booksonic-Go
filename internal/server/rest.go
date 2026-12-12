@@ -27,10 +27,11 @@ import (
 )
 
 type RESTHandler struct {
-	authenticator *auth.Authenticator
-	scanner       *library.Scanner
-	bookmarks     bookmarks.Store
-	logger        *log.Logger
+	authenticator  *auth.Authenticator
+	scanner        *library.Scanner
+	bookmarks      bookmarks.Store
+	logger         *log.Logger
+	audioTransfers chan struct{}
 }
 
 type responseEnvelope struct {
@@ -136,7 +137,13 @@ func NewRESTHandler(authenticator *auth.Authenticator, scanner *library.Scanner,
 	if logger == nil {
 		logger = log.Default()
 	}
-	return &RESTHandler{authenticator: authenticator, scanner: scanner, bookmarks: bookmarkStore, logger: logger}, nil
+	return &RESTHandler{
+		authenticator:  authenticator,
+		scanner:        scanner,
+		bookmarks:      bookmarkStore,
+		logger:         logger,
+		audioTransfers: make(chan struct{}, maxConcurrentAudioTransfers),
+	}, nil
 }
 
 func (h *RESTHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -544,6 +551,13 @@ func (h *RESTHandler) serveAudio(w http.ResponseWriter, r *http.Request, format 
 	}
 	if h.scanner == nil {
 		h.writeFailed(w, format, 70, "Chapter not found")
+		return
+	}
+	select {
+	case h.audioTransfers <- struct{}{}:
+		defer func() { <-h.audioTransfers }()
+	default:
+		http.Error(w, "too many concurrent audio transfers", http.StatusServiceUnavailable)
 		return
 	}
 	file, item, err := h.scanner.OpenAudioFile(r.Context(), id)

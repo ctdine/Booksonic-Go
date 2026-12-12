@@ -58,7 +58,9 @@ a requested format, limit, or time offset, the original audio is streamed;
 bitrate limit or time offset is requested. `timeOffset` seeks in seconds for
 transcoded streams.
 Transcoded streams do not support HTTP byte ranges; raw streams still do. The
-server stops FFmpeg when the listener disconnects or after 12 hours.
+server stops FFmpeg when the listener disconnects or after 12 hours. The server
+allows up to eight audio streams or downloads at a time; additional requests
+receive HTTP 503 until a transfer slot becomes available.
 
 For offline listening, `/rest/download` returns the original chapter file as
 an attachment and supports byte-range requests. Whole-folder ZIP downloads
