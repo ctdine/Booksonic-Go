@@ -104,7 +104,7 @@ Keep the server's key file private and separate from database backups.
 
 ## Resource limits
 
-Defaults are 10 active streams per account and 20 total, with at most 2
+Defaults are 8 active streams per account and 8 total, with at most 2
 transcodes per account and 4 total. Transcodes stop after 8 hours, and request
 headers are limited to 16 KiB. To change these limits, set the corresponding
 `BOOKSONIC_MAX_STREAMS_PER_USER`, `BOOKSONIC_MAX_STREAMS_TOTAL`,

@@ -1,122 +1,102 @@
+# Booksonic Go
 
-Booksonic Air
-========
-[![release-github-shield]][booksonic-air-link]
-[![downloads-air-shield]][booksonic-air-link]
-[![issues-air-shield]](issues)
-[![License-air][license-shield]](LICENSE.md)
-[![reddit-shield]][reddit-link]
-[![twitter-shield]][twitter-link]
+Booksonic Go is a Go audiobook server built around the Subsonic API. It is
+intended for listening to an existing audiobook library with clients such as
+Ultrasonic, without rearranging the library for the server.
 
-[![Buy me a coffee][buymeacoffee-shield]][buymeacoffee-link]
+This repository also contains the older Java/Airsonic application as a
+reference. The root `Dockerfile` and `compose.go.yaml` are for the Go server;
+the existing `compose.yaml` and `install/docker/` files are for the legacy
+application.
 
+## What it does
 
-What is Booksonic?
------------------
+- Supports multiple user accounts and Subsonic password/token authentication.
+- Scans, browses, and searches audiobooks in the configured library folder.
+- Streams audio, transcodes to MP3 or Opus with FFmpeg, serves cover art, and
+  supports chapter downloads for offline listening.
+- Provides a small administrator page for user management and library scans.
+- Stores user and library metadata in SQLite; audiobook files remain in place.
 
-Booksonic is a platform for accessing the audibooks you own wherever you are.
-At the moment the platform consists of
+The server does not provide a full web-based listening interface.
 
- - **[Booksonic Air](https://github.com/popeen/Booksonic-Air)** - A server for streaming your audiobooks, successor to the original Booksonic server. Based on Airsonic.
- - **[Booksonic App](https://github.com/popeen/Booksonic-App)** - An android app for connection to Booksonic servers. Based on DSub
- 
-**Upcoming:**
- - **Booksonic Bridge** - This is an upcoming serverside software that will allow you to use third party servers like Plex, Emby, Youtube etc. It is currently in closed beta and no timeframe is given.
+## Run locally
 
-**Extra tools**
- - **[Booksonic ODM2Meta](https://github.com/popeen/Booksonic-Export-Booksonic-Metadata-from-ODM-Files)** - A script for quickly converting your ODM files to metadata that can be used by Booksonic. In the future this will not be needed as Booksonic will soon support ODM files natively.
- - **[Bulk convert UTF8](https://github.com/popeen/Booksonic-Bulk-convert-to-UTF8)** - A script for bulk conversion of meta files to UTF-8
- - **[Booksonic Library Editor](https://github.com/galacticat/booksonic-library-editor)** - A third party Library editor
- - **[Download Librivox top 100](https://github.com/popeen/Download-Librivox-Top-100)** - A script for downloading the most popular audiobooks from Librivox
+Build requirements: Go 1.27.4 or newer, CGO enabled, and a C compiler. Install
+FFmpeg with the `libmp3lame` and `libopus` encoders if you want transcoding.
 
-While there is no iOS app available (yet) Booksonic fully supports the Subsonic API so you will be able to use it with any app that supports that, you will miss out on some Booksonic specific features but  you will be able to listen without problem.
+Create a data directory and a private credential-key file. Keep the key
+separate from database backups:
 
-More information about the project can be found at [booksonic.org](https://booksonic.org)
+```sh
+mkdir -p data secrets
+umask 077
+openssl rand -hex 32 > secrets/booksonic-credential-key
+chmod 600 secrets/booksonic-credential-key
 
-What is Booksonic Air?
------------------
-First of all, credit where credit is due, Booksonic Air is not built from scratch, instead it is building on top of the amazing work done by the people over at [Airsonic](http://www.airsonic.org/) .
+export BOOKSONIC_DATA_DIR="$PWD/data"
+export BOOKSONIC_CREDENTIAL_KEY_FILE="$PWD/secrets/booksonic-credential-key"
+export BOOKSONIC_LIBRARY_DIR=/path/to/audiobooks
+```
 
-Now then, Booksonic Air is a server for hosting the audiobooks you own and reach them from wherever you are. Perfect for those boring bus rides!
+Create the first administrator. The password is read from standard input
+rather than included in the command arguments:
 
-It is designed to handle very large collections (hundreds of gigabytes). Although optimized for MP3 streaming, it works for any audio or video format that can stream over HTTP, for instance AAC and OGG. By using transcoder plug-ins, Booksonic supports on-the-fly conversion and streaming of virtually any audio format, including WMA, FLAC, APE, Musepack, WavPack and Shorten.
+```sh
+read -r -s -p "Administrator password: " BOOKSONIC_USER_PASSWORD
+printf '\n'
+printf '%s\n' "$BOOKSONIC_USER_PASSWORD" |
+  go run ./cmd/booksonic user add --username admin --admin
+unset BOOKSONIC_USER_PASSWORD
+```
 
-If you have constrained bandwidth, you may set an upper limit for the bitrate of the streams. Booksonic will then automatically resample to a suitable bitrate.
+Start the server:
 
+```sh
+go run ./cmd/booksonic serve
+```
 
-Based on Java technology, Booksonic runs on most platforms, including Windows, Mac, Linux and Unix variants.
+By default, the HTTP server listens on `127.0.0.1:4041`. Open
+<http://localhost:4041/admin/> on the server computer to manage accounts and
+library scans. The admin page is not a listening interface.
 
-![Screenshot](contrib/assets/screenshot.png)
+## Remote access and Docker
 
-History
------
+The server speaks HTTP and Subsonic credentials may appear in request query
+strings. Do not expose port 4041 directly to the internet. Keep the Go server
+on loopback and use HTTPS through a trusted reverse proxy or private HTTPS
+service. Configure the proxy not to log full request URLs.
 
-The original [Subsonic](http://www.subsonic.org/) is developed by Sindre Mehus Subsonic and was open-source through version 6.0-beta1, and closed-source from then onwards.
+For the existing Cloudflare and Nginx Proxy Manager route, terminate TLS in
+Nginx Proxy Manager and keep the Go origin reachable only by that trusted
+proxy. Do not expose the Go listener directly.
 
-At the end of 2015 Popeen forked Subsonic and built the first Booksonic server for his own personal use, this was about half a year before Subsonic went closed-source.
+For a non-root container with a read-only library mount, see
+[`DEPLOY.md`](DEPLOY.md). It covers the Go Docker Compose setup, Tailscale
+Serve, Caddy, secret-file permissions, and resource limits. The Go Compose
+file is separate from the legacy [`compose.yaml`](compose.yaml).
 
-With the announcement of Subsonic's closed-source future the fork Libresonic grew out of what was previously a Subsonic build without license checks created by Eugene E. Kashpureff Jr.
+## Development and tests
 
-Around July 2017, it was discovered that the maintainer of Libresonic had different intentions/goals
-for the project than some contributors had.  Although the developers were
-hesitant to create a fork as it would fracture/confuse the community even
-further, it was deemed necessary in order to preserve a community-focused fork.
-This new fork is what we know today as [Airsonic](http://www.airsonic.org/)
-To reiterate this more clearly:
+Run the Go checks used by CI:
 
-Airsonic's goal is to provide a full-featured, stable, self-hosted media server
-based on the Subsonic codebase that is free, open source, and community driven.
+```sh
+go test -race ./...
+go vet ./...
+go build ./cmd/booksonic
+```
 
-Moving on to summer of 2020 and Booksonic has grown to now having a couple of thousand users but the server is still built on top of the old Subsonic codebase as well as full of bugs and is over all not very polished, on top of that community members that want to do their own modifications find it hard to build the server from source. Popeen now decides to fork Airsonic and port the Booksonic functionality over, thus Booksonic Air was born.
+`make apitest-new` runs API integration tests against an already-running Go
+server. See [`docs/login-users.md`](docs/login-users.md) for user management,
+library setup, and API test details.
 
+## Project notes
 
-License
--------
+- [`SCOPE.md`](SCOPE.md) lists the features this server is intended to provide.
+- [`PROJECT_RULES.md`](PROJECT_RULES.md) records development constraints.
+- [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md) documents security checks and
+  remediation status.
 
-Booksonic Air is free software and licensed under the [GNU General Public License version 3](http://www.gnu.org/copyleft/gpl.html). The code in this repository (and associated binaries) are free of any "license key" or other restrictions. If you wish to thank the maintainer of this repository, please consider a donation to the Electronic Frontier Foundation.
+## License
 
-The cover zooming feature is provided by [jquery.fancyzoom](https://github.com/keegnotrub/jquery.fancyzoom),
-released under [MIT License](http://www.opensource.org/licenses/mit-license.php).
-
-The icons are from the amazing [feather](https://feathericons.com/) project,
-and are licensed under [MIT license](https://github.com/feathericons/feather/blob/master/LICENSE).
-
-Usage
------
-
-All Booksonic downloads can be found at
-https://booksonic.org/download
-
-Pull requests
----------
-All pull requests are welcome to any of the Booksonic projects
-
-Community
----------
-If you have any questions or ideas, come visit us at [/r/booksonic](https://reddit.com/r/booksonic) over on Reddit
-
-[booksonic-air-link]: https://github.com/popeen/Booksonic-Air
-[booksonic-app-link]: https://github.com/popeen/Booksonic-App
-
-[release-github-shield]: https://img.shields.io/badge/released-github-green.svg
-[googleplay-shield]: https://img.shields.io/badge/released-google%20play-green.svg
-[googleplay-link]: https://play.google.com/store/apps/details?id=github.popeen.dsub
-
-[googleplaydownloads-shield]: https://img.shields.io/badge/google%20play%20downloads-10.000%2B-blue.svg
-[downloads-air-shield]: https://img.shields.io/github/downloads/popeen/booksonic-air/total
-
-[issues-shield]: https://img.shields.io/github/issues-raw/popeen/Booksonic-App.svg
-[issues-air-shield]: https://img.shields.io/github/issues-raw/popeen/Booksonic-Air.svg
-
-[license-shield]: https://img.shields.io/github/license/popeen/Booksonic-App.svg
-[license-air-shield]: https://img.shields.io/github/license/popeen/Booksonic-Air.svg
-
-[reddit-shield]: https://img.shields.io/reddit/subreddit-subscribers/booksonic?style=social
-[reddit-link]: https://reddit.com/r/booksonic
-
-[twitter-shield]: https://img.shields.io/twitter/follow/popeencom?style=social
-[twitter-link]: https://twitter.com/popeencom
-
-[buymeacoffee-shield]: https://www.buymeacoffee.com/assets/img/guidelines/download-assets-sm-2.svg
-[buymeacoffee-link]: https://www.buymeacoffee.com/popeen
-
+This project is licensed under the [GNU General Public License v3](LICENSE.txt).
