@@ -16,10 +16,11 @@ outside the repository and back it up securely. The server needs the same key
 every time it starts; changing or losing it makes existing encrypted
 passwords unreadable. Do not put the key in this file or commit it.
 
-The server listens on port `4041` by default. Set `BOOKSONIC_ADDR` to change
-the listen address. Set `BOOKSONIC_LIBRARY_DIR` to the audiobook folder the
-server should scan. For local API tests, this can point to
-`./testdata/library`.
+The server listens on `127.0.0.1:4041` by default. Set `BOOKSONIC_ADDR` to
+change the listen address. If you expose it to a network, put it behind a
+trusted HTTPS reverse proxy; the Go server itself serves HTTP only. Set
+`BOOKSONIC_LIBRARY_DIR` to the audiobook folder the server should scan. For
+local API tests, this can point to `./testdata/library`.
 
 ## Add and manage users
 
@@ -45,7 +46,7 @@ saves the folder tree and audio tags in SQLite. It skips hidden entries and
 symbolic links. Book artwork is served from image files in the book's folder
 or its parent folder (for example, `cover.jpg`); a generic image is returned
 when no artwork is available. Plain-password login sends the password over
-the connection, so use HTTPS when connecting through a network.
+the connection, so network access must use HTTPS through the reverse proxy.
 
 ## Audio transcoding
 

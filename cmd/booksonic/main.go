@@ -74,12 +74,8 @@ func serve() error {
 	if err != nil {
 		return fmt.Errorf("configure REST API: %w", err)
 	}
-	address := os.Getenv("BOOKSONIC_ADDR")
-	if address == "" {
-		address = ":4041"
-	}
 	httpServer := &http.Server{
-		Addr:              address,
+		Addr:              listenAddress(),
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
@@ -108,6 +104,14 @@ func serve() error {
 		}
 		return nil
 	}
+}
+
+func listenAddress() string {
+	address := os.Getenv("BOOKSONIC_ADDR")
+	if address == "" {
+		address = "127.0.0.1:4041"
+	}
+	return address
 }
 
 func runUser(args []string, stdin io.Reader, stdout io.Writer) error {

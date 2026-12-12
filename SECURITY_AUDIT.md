@@ -1,14 +1,14 @@
 # Security Audit
 
-**Scope:** Read-only review of the Go audiobook server at `HEAD` (`d83a6b9d`). The separate legacy Java Airsonic application is distinguished from the Go service where relevant. No source or dependency files were changed.
+**Scope:** Security review and remediation status for the Go audiobook server. The separate legacy Java Airsonic application is distinguished from the Go service where relevant.
 
 ## Summary of findings
 
-| # | Severity | File | Lines | Vulnerability | Confidence |
-|---|----------|------|-------|---------------|------------|
-| 1 | 🟠 HIGH | `cmd/booksonic/main.go`; `internal/server/rest.go` | 77-92; 167-172 | Credentials and reusable tokens can be sent over cleartext HTTP by default | 9/10 |
-| 2 | 🟡 MEDIUM | `cmd/booksonic/main.go`; `internal/server/transcode.go` | 81-86; 20, 81-135 | No global request or concurrent stream/transcode cap; resource exhaustion is possible | 7/10 |
-| 3 | ⚪ LOW | `install/docker/Dockerfile` | 1-3, 25-37 | Legacy Java image does not declare a non-root user; this is not a Go-server image | 8/10 |
+| # | Severity | File | Lines | Vulnerability | Confidence | Status |
+|---|----------|------|-------|---------------|------------|--------|
+| 1 | 🟠 HIGH | `cmd/booksonic/main.go`; `internal/server/rest.go` | 77-92; 167-172 | Credentials and reusable tokens could be sent over cleartext HTTP by default | 9/10 | Fixed: default listener is loopback |
+| 2 | 🟡 MEDIUM | `cmd/booksonic/main.go`; `internal/server/transcode.go` | 81-86; 20, 81-135 | No global request or concurrent stream/transcode cap; resource exhaustion is possible | 7/10 | Open |
+| 3 | ⚪ LOW | `install/docker/Dockerfile` | 1-3, 25-37 | Legacy Java image does not declare a non-root user; this is not a Go-server image | 8/10 | Not changed |
 
 ## Findings
 
@@ -17,8 +17,9 @@
 **Severity:** High  
 **Files:** `cmd/booksonic/main.go:77-92`; `internal/server/rest.go:167-172`  
 **Confidence:** 9/10  
-**Abuse:** The default listener address is `:4041` (all interfaces) and the server uses `ListenAndServe`, not TLS. REST credentials, including the plain password (`p`) or token and salt (`t`/`s`), are read from URL query parameters. If exposed to an untrusted network without a TLS-terminating proxy, an on-path attacker can capture passwords or reusable tokens and take over an account. Documentation advises HTTPS, but the server does not enforce it.  
-**Suggested fix:** Require HTTPS for network access, or bind the Go listener to loopback/private interfaces behind a trusted TLS proxy. Ensure proxies do not log credential-bearing query strings; move credentials out of URLs where client compatibility allows.
+**Status:** Fixed. The default listener now binds to `127.0.0.1:4041`, verified by `TestDefaultListenAddressIsLoopback`. An operator can explicitly set `BOOKSONIC_ADDR` to a non-loopback address; such exposure must remain behind a trusted HTTPS reverse proxy because the Go server itself serves HTTP only.
+**Abuse before fix:** The default listener address was `:4041` (all interfaces) and the server used `ListenAndServe`, not TLS. REST credentials, including the plain password (`p`) or token and salt (`t`/`s`), are read from URL query parameters. If exposed to an untrusted network without a TLS-terminating proxy, an on-path attacker could capture passwords or reusable tokens and take over an account.
+**Suggested fix:** Prefer the loopback default and require HTTPS for network access. Ensure proxies do not log credential-bearing query strings; move credentials out of URLs where client compatibility allows.
 
 ### 2. Unbounded concurrent requests can exhaust server resources
 
@@ -106,4 +107,4 @@ The advisories are in the standard library, not the required third-party module.
 
 ## Verification
 
-`go test ./...` passed. No source or dependency files were edited as part of this audit.
+`go test ./...` passed during the original audit. Remediation tests and validation are recorded with the corresponding finding status above and below as they are completed.

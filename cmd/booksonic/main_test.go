@@ -65,3 +65,10 @@ func TestReadPasswordRejectsMultipleLines(t *testing.T) {
 		t.Fatal("multiple password lines were accepted")
 	}
 }
+
+func TestDefaultListenAddressIsLoopback(t *testing.T) {
+	t.Setenv("BOOKSONIC_ADDR", "")
+	if got, want := listenAddress(), "127.0.0.1:4041"; got != want {
+		t.Fatalf("default listen address = %q, want %q", got, want)
+	}
+}
