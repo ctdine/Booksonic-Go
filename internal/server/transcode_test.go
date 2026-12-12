@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -67,7 +68,7 @@ func TestTranscodeStopsWhenListenerDisconnects(t *testing.T) {
 	defer cancel()
 	request := httptest.NewRequest(http.MethodGet, "/rest/stream", nil).WithContext(ctx)
 	writer := &disconnectWriter{header: make(http.Header), cancel: cancel}
-	handler := &RESTHandler{logger: log.New(io.Discard, "", 0)}
+	handler := &RESTHandler{logger: log.New(io.Discard, "", 0), limits: DefaultStreamLimits()}
 	done := make(chan struct{})
 	go func() {
 		handler.transcode(writer, request, file, transcodeOptions{format: "mp3", bitrate: 128})
@@ -127,6 +128,103 @@ func TestTranscodeOptions(t *testing.T) {
 	}
 }
 
+type transcodeBarrierWriter struct {
+	header  http.Header
+	started chan struct{}
+	release <-chan struct{}
+	cancel  context.CancelFunc
+}
+
+func (w *transcodeBarrierWriter) Header() http.Header {
+	return w.header
+}
+
+func (*transcodeBarrierWriter) WriteHeader(int) {}
+
+func (w *transcodeBarrierWriter) Write([]byte) (int, error) {
+	w.started <- struct{}{}
+	<-w.release
+	w.cancel()
+	return 0, io.ErrClosedPipe
+}
+
+func TestConcurrentTranscodesLimitedPerUser(t *testing.T) {
+	dir := t.TempDir()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(executable, filepath.Join(dir, "ffmpeg")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("BOOKSONIC_TEST_TRANSCODER_PID", filepath.Join(dir, "pid"))
+
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "chapter.wav"), []byte("audio"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	handler, _ := newTestHandlerWithLibrary(t, root)
+	indexes := request(handler, http.MethodGet, "/rest/getIndexes?u=listener&p=test-password&f=json")
+	var envelope responseEnvelope
+	if err := json.Unmarshal(indexes.Body.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if envelope.Response.Indexes == nil || len(envelope.Response.Indexes.Child) != 1 {
+		t.Fatalf("missing test chapter: %s", indexes.Body.String())
+	}
+	target := fmt.Sprintf("/rest/stream?id=%d&u=listener&p=test-password&format=mp3&maxBitRate=64",
+		envelope.Response.Indexes.Child[0].ID)
+
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseAll := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseAll()
+	done := make(chan struct{}, 2)
+	for range 2 {
+		ctx, cancel := context.WithCancel(context.Background())
+		writer := &transcodeBarrierWriter{
+			header: make(http.Header), started: make(chan struct{}, 1), release: release, cancel: cancel,
+		}
+		go func(ctx context.Context, cancel context.CancelFunc, writer *transcodeBarrierWriter) {
+			defer cancel()
+			defer func() { done <- struct{}{} }()
+			req := httptest.NewRequest(http.MethodGet, target, nil).WithContext(ctx)
+			req.RemoteAddr = "192.0.2.10:12345"
+			handler.ServeHTTP(writer, req)
+		}(ctx, cancel, writer)
+		select {
+		case <-writer.started:
+		case <-time.After(5 * time.Second):
+			releaseAll()
+			t.Fatal("an expected transcode did not reach its response writer")
+		}
+	}
+
+	thirdContext, cancelThird := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancelThird()
+	thirdRequest := httptest.NewRequest(http.MethodGet, target, nil).WithContext(thirdContext)
+	thirdRequest.RemoteAddr = "192.0.2.10:12345"
+	thirdResponse := httptest.NewRecorder()
+	thirdDone := make(chan struct{})
+	go func() {
+		handler.ServeHTTP(thirdResponse, thirdRequest)
+		close(thirdDone)
+	}()
+	select {
+	case <-thirdDone:
+	case <-time.After(5 * time.Second):
+		releaseAll()
+		t.Fatal("third transcode did not finish")
+	}
+	releaseAll()
+	<-done
+	<-done
+	if thirdResponse.Code != http.StatusServiceUnavailable {
+		t.Fatalf("third simultaneous transcode returned HTTP %d, want 503", thirdResponse.Code)
+	}
+}
+
 func TestTranscodeProducesPlayableAudio(t *testing.T) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("ffmpeg is not installed")
@@ -183,6 +281,11 @@ func TestTranscodeProducesPlayableAudio(t *testing.T) {
 	}
 }
 
+func TestDefaultTranscodeTimeoutIsEightHours(t *testing.T) {
+	if transcodeTimeout != 8*time.Hour {
+		t.Fatalf("transcode timeout = %s, want 8 hours", transcodeTimeout)
+	}
+}
 func TestTranscodeFailureDoesNotReturnAudioSuccess(t *testing.T) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("ffmpeg is not installed")
@@ -222,11 +325,42 @@ func TestTranscodeSeekableM4BInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer file.Close()
-	handler := &RESTHandler{logger: log.New(io.Discard, "", 0)}
+	handler := &RESTHandler{logger: log.New(io.Discard, "", 0), limits: DefaultStreamLimits()}
 	response := httptest.NewRecorder()
 	handler.transcode(response, httptest.NewRequest(http.MethodGet, "/rest/stream", nil), file,
 		transcodeOptions{format: "mp3", bitrate: 64, offset: 1})
 	if response.Code != http.StatusOK || !bytes.HasPrefix(response.Body.Bytes(), []byte("ID3")) {
 		t.Fatalf("M4B transcode failed: HTTP %d, %s", response.Code, response.Body.String())
+	}
+}
+
+func TestTranscodeUsesConfiguredTimeout(t *testing.T) {
+	dir := t.TempDir()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(executable, filepath.Join(dir, "ffmpeg")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("BOOKSONIC_TEST_TRANSCODER_PID", filepath.Join(dir, "pid"))
+	file, err := os.CreateTemp(dir, "input")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+
+	requestContext, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	request := httptest.NewRequest(http.MethodGet, "/rest/stream", nil).WithContext(requestContext)
+	handler := &RESTHandler{
+		logger: log.New(io.Discard, "", 0),
+		limits: StreamLimits{TranscodeTimeout: 30 * time.Millisecond},
+	}
+	started := time.Now()
+	handler.transcode(httptest.NewRecorder(), request, file, transcodeOptions{format: "mp3", bitrate: 128})
+	if elapsed := time.Since(started); elapsed >= 250*time.Millisecond {
+		t.Fatalf("transcode ran for %s, configured timeout should stop it promptly", elapsed)
 	}
 }

@@ -5,16 +5,26 @@ scanning, author/book/chapter browsing, search, and audio streaming.
 
 ## Set up the server
 
-Building the server requires Go 1.21 or newer, CGO enabled, and a C compiler.
+Building the server requires Go 1.27.4 or newer, CGO enabled, and a C compiler.
 
 The server stores its database in `BOOKSONIC_DATA_DIR` (default: `./data`).
 This must be a writable data location, separate from the audiobook library.
 
-Generate a secure key with `openssl rand -hex 32`, then set
-`BOOKSONIC_CREDENTIAL_KEY` to that 64-character hexadecimal value. Keep it
-outside the repository and back it up securely. The server needs the same key
-every time it starts; changing or losing it makes existing encrypted
-passwords unreadable. Do not put the key in this file or commit it.
+Generate a secure key with `openssl rand -hex 32`. Prefer saving the result in
+a file that only the server's operating-system account can read, then set
+`BOOKSONIC_CREDENTIAL_KEY_FILE` to that file's path. The file must contain the
+64-character hexadecimal key and should have owner-only permissions (for
+example, `chmod 600 /secure/path/booksonic-key`). If both key settings are
+present, the file is used. The older `BOOKSONIC_CREDENTIAL_KEY` environment
+setting remains available as a fallback, but environment values can be easier
+for other local processes to inspect.
+
+Keep a secure backup of the key separate from the database backup. The server
+needs the same key every time it starts; losing it makes stored passwords
+unreadable. Replacing the key also makes existing stored passwords unreadable.
+This version has no automatic key-rotation tool, so do not replace the key
+until you have a tested migration/recovery plan. Do not put the key in this
+file or commit it.
 
 The server listens on `127.0.0.1:4041` by default. Set `BOOKSONIC_ADDR` to
 change the listen address. If you expose it to a network, put it behind a
@@ -39,8 +49,22 @@ with `go run ./cmd/booksonic user list`. Remove an account with
 `go run ./cmd/booksonic user remove --username NAME --confirm`. The last
 administrator cannot be removed.
 
-Start the server with `go run ./cmd/booksonic serve`. The login endpoint
-supports Subsonic plain-password and token authentication in XML and JSON.
+Start the server with `go run ./cmd/booksonic serve`. Open
+`http://localhost:4041/admin/` on the server computer and log in with an
+administrator account. The page lists users, adds users, changes passwords,
+and starts and displays the status of library scans. Refresh the page to
+update the scan status. Changing your own password signs you out, and
+restarting the server ends all web sessions. The library folder is still
+configured through `BOOKSONIC_LIBRARY_DIR`.
+
+Use HTTPS for the administration page when connecting from another device;
+the browser session cookie is restricted to HTTPS except on localhost.
+If HTTPS is terminated by a reverse proxy, configure it to send a standard
+`Forwarded`, `X-Forwarded-Proto`, or `X-Forwarded-Host` header.
+Do not expose a test server with real passwords or private library data.
+
+The login endpoint supports Subsonic plain-password and token authentication
+in XML and JSON.
 The library scan reads supported audio files from the configured folder and
 saves the folder tree and audio tags in SQLite. It skips hidden entries and
 symbolic links. Book artwork is served from image files in the book's folder
@@ -58,9 +82,10 @@ a requested format, limit, or time offset, the original audio is streamed;
 bitrate limit or time offset is requested. `timeOffset` seeks in seconds for
 transcoded streams.
 Transcoded streams do not support HTTP byte ranges; raw streams still do. The
-server stops FFmpeg when the listener disconnects or after 12 hours. The server
-allows up to eight audio streams or downloads at a time; additional requests
-receive HTTP 503 until a transfer slot becomes available.
+server stops FFmpeg when the listener disconnects or after 8 hours. By default,
+up to eight audio streams or downloads can run at a time; additional requests
+receive HTTP 503 until a transfer slot becomes available. Deployment limits
+can be adjusted with environment settings described in `DEPLOY.md`.
 
 For offline listening, `/rest/download` returns the original chapter file as
 an attachment and supports byte-range requests. Whole-folder ZIP downloads

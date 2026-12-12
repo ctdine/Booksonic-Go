@@ -1,0 +1,9 @@
+.git
+.github
+.vscode
+apitests
+data
+secrets
+testdata
+*.db
+/booksonic

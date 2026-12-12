@@ -648,6 +648,71 @@ func TestBookmarkCreateGetAndDelete(t *testing.T) {
 	}
 }
 
+type streamBarrierWriter struct {
+	header  http.Header
+	started chan struct{}
+	release <-chan struct{}
+}
+
+func (w *streamBarrierWriter) Header() http.Header {
+	return w.header
+}
+
+func (*streamBarrierWriter) WriteHeader(int) {}
+
+func (w *streamBarrierWriter) Write(data []byte) (int, error) {
+	w.started <- struct{}{}
+	<-w.release
+	return len(data), nil
+}
+
+func TestConcurrentStreamsLimitedPerUser(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "chapter.mp3"), []byte("audio"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	handler, _ := newTestHandlerWithLibrary(t, root)
+	indexes := request(handler, http.MethodGet, "/rest/getIndexes?u=listener&p=test-password&f=json")
+	var response responseEnvelope
+	if err := json.Unmarshal(indexes.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Response.Indexes == nil || len(response.Response.Indexes.Child) != 1 {
+		t.Fatalf("missing test chapter: %s", indexes.Body.String())
+	}
+	target := fmt.Sprintf("/rest/download?id=%d&u=listener&p=test-password&f=json", response.Response.Indexes.Child[0].ID)
+
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseAll := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseAll()
+	var requests sync.WaitGroup
+	for range 10 {
+		writer := &streamBarrierWriter{header: make(http.Header), started: make(chan struct{}, 1), release: release}
+		requests.Add(1)
+		go func() {
+			defer requests.Done()
+			req := httptest.NewRequest(http.MethodGet, target, nil)
+			req.RemoteAddr = "192.0.2.10:12345"
+			handler.ServeHTTP(writer, req)
+		}()
+		select {
+		case <-writer.started:
+		case <-time.After(5 * time.Second):
+			releaseAll()
+			requests.Wait()
+			t.Fatal("an expected stream did not reach its response writer")
+		}
+	}
+
+	overLimit := request(handler, http.MethodGet, target)
+	releaseAll()
+	requests.Wait()
+	if overLimit.Code != http.StatusServiceUnavailable {
+		t.Fatalf("11th simultaneous stream returned HTTP %d, want 503", overLimit.Code)
+	}
+}
+
 func newTestHandler(t *testing.T) (http.Handler, *auth.Authenticator) {
 	return newTestHandlerWithLibrary(t, "")
 }
@@ -690,6 +755,11 @@ func newTestHandlerWithLibraryAndStore(t *testing.T, libraryRoot string) (http.H
 		if err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(func() {
+			if err := scanner.Close(); err != nil {
+				t.Errorf("close scanner: %v", err)
+			}
+		})
 		if err := scanner.Scan(ctx); err != nil {
 			t.Fatal(err)
 		}

@@ -15,6 +15,15 @@ type memoryRepository struct {
 	items []Item
 }
 
+func cleanupScanner(t *testing.T, scanner *Scanner) {
+	t.Helper()
+	t.Cleanup(func() {
+		if err := scanner.Close(); err != nil {
+			t.Errorf("close scanner: %v", err)
+		}
+	})
+}
+
 func (r *memoryRepository) SaveScan(_ context.Context, _ string, items []Item) (int64, error) {
 	r.items = append([]Item(nil), items...)
 	return 1, nil
@@ -53,6 +62,7 @@ func TestRelativePathRejectsOutsideLibrary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cleanupScanner(t, scanner)
 	for _, path := range []string{
 		filepath.Join(root, "..", "outside.mp3"),
 		filepath.Join(root+"-other", "outside.mp3"),
@@ -105,6 +115,7 @@ func TestScanReadsTaggedAudioAndSkipsOutsideSymlinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cleanupScanner(t, scanner)
 	if err := scanner.Scan(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -153,6 +164,33 @@ func TestScanReadsTaggedAudioAndSkipsOutsideSymlinks(t *testing.T) {
 	}
 }
 
+func TestScanLogsAudioErrorsWithoutAbsoluteLibraryPaths(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "private-library")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	chapter := filepath.Join(root, "broken.mp3")
+	if err := os.WriteFile(chapter, []byte{'I', 'D', '3', 4, 0, 0, 0, 0, 0, 16}, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	var logOutput strings.Builder
+	scanner, err := NewScanner(root, &memoryRepository{}, log.New(&logOutput, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanupScanner(t, scanner)
+	if err := scanner.Scan(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logOutput.String(), "read audio tags") {
+		t.Fatalf("scan log does not include the expected diagnostic: %q", logOutput.String())
+	}
+	if strings.Contains(logOutput.String(), root) {
+		t.Fatalf("scan log exposed the absolute library path: %q", logOutput.String())
+	}
+}
+
 func TestScannerRequiresExistingDirectory(t *testing.T) {
 	repository := &memoryRepository{}
 	if _, err := NewScanner(filepath.Join(t.TempDir(), "missing"), repository, nil); err == nil {
@@ -179,6 +217,7 @@ func TestCoverArtSkipsSymlinksOutsideLibrary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cleanupScanner(t, scanner)
 	file, _, err := scanner.OpenCoverArt(context.Background(), 1)
 	if file != nil {
 		_ = file.Close()
@@ -215,6 +254,7 @@ func TestOpenAudioFileValidatesPathBeforeOpening(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cleanupScanner(t, scanner)
 
 	file, item, err := scanner.OpenAudioFile(context.Background(), 1)
 	if err != nil {
@@ -246,6 +286,96 @@ func TestOpenAudioFileValidatesPathBeforeOpening(t *testing.T) {
 	}
 }
 
+func TestOpenAudioFileCannotRacePathOutsideLibrary(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "library")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	audioPath := filepath.Join(root, "chapter.mp3")
+	if err := os.WriteFile(audioPath, []byte("inside"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	outsidePath := filepath.Join(base, "outside.mp3")
+	if err := os.WriteFile(outsidePath, []byte("outside"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	alternatePath := filepath.Join(root, "alternate.mp3")
+	if err := os.Symlink(outsidePath, alternatePath); err != nil {
+		t.Fatal(err)
+	}
+	repository := &memoryRepository{items: []Item{{ID: 1, Path: audioPath, Name: "chapter.mp3"}}}
+	scanner, err := NewScanner(root, repository, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanupScanner(t, scanner)
+
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	swapErrors := make(chan error, 1)
+	defer func() {
+		select {
+		case <-stop:
+		default:
+			close(stop)
+		}
+		<-done
+	}()
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if err := os.Rename(alternatePath, audioPath); err != nil {
+				swapErrors <- err
+				return
+			}
+			if err := os.WriteFile(alternatePath, []byte("inside"), 0600); err != nil {
+				swapErrors <- err
+				return
+			}
+			if err := os.Rename(alternatePath, audioPath); err != nil {
+				swapErrors <- err
+				return
+			}
+			if err := os.Symlink(outsidePath, alternatePath); err != nil {
+				swapErrors <- err
+				return
+			}
+		}
+	}()
+
+	for range 50000 {
+		file, _, err := scanner.OpenAudioFile(context.Background(), 1)
+		if err != nil {
+			continue
+		}
+		content, readErr := io.ReadAll(file)
+		closeErr := file.Close()
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if closeErr != nil {
+			t.Fatal(closeErr)
+		}
+		if string(content) == "outside" {
+			close(stop)
+			t.Fatal("opened an outside file after a concurrent path swap")
+		}
+	}
+	close(stop)
+	<-done
+	select {
+	case err := <-swapErrors:
+		t.Fatalf("swap library path: %v", err)
+	default:
+	}
+}
+
 func TestScanHonorsCancelledContext(t *testing.T) {
 	root := t.TempDir()
 	repository := &memoryRepository{}
@@ -253,6 +383,7 @@ func TestScanHonorsCancelledContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cleanupScanner(t, scanner)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if err := scanner.Scan(ctx); !errors.Is(err, context.Canceled) {

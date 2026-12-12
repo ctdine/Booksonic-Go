@@ -13,7 +13,10 @@ import (
 
 type Store interface {
 	CreateUser(ctx context.Context, user auth.User) error
+	UpdateUserPassword(ctx context.Context, username string, encrypted []byte) error
 }
+
+var ErrInvalidInput = errors.New("invalid user information")
 
 type Manager struct {
 	credentials *auth.Credentials
@@ -29,7 +32,7 @@ func NewManager(credentials *auth.Credentials, store Store) (*Manager, error) {
 
 func (m *Manager) Create(ctx context.Context, username, password string, admin bool) error {
 	if err := validate(username, password); err != nil {
-		return err
+		return fmt.Errorf("%w: %v", ErrInvalidInput, err)
 	}
 	encrypted, err := m.credentials.Encrypt(username, password)
 	if err != nil {
@@ -41,6 +44,20 @@ func (m *Manager) Create(ctx context.Context, username, password string, admin b
 		Admin:             admin,
 	}); err != nil {
 		return fmt.Errorf("save user: %w", err)
+	}
+	return nil
+}
+
+func (m *Manager) ChangePassword(ctx context.Context, username, password string) error {
+	if err := validate(username, password); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidInput, err)
+	}
+	encrypted, err := m.credentials.Encrypt(username, password)
+	if err != nil {
+		return fmt.Errorf("encrypt user password: %w", err)
+	}
+	if err := m.store.UpdateUserPassword(ctx, username, encrypted); err != nil {
+		return fmt.Errorf("change user password: %w", err)
 	}
 	return nil
 }

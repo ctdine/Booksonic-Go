@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -63,23 +64,45 @@ func serve() error {
 	if err != nil {
 		return fmt.Errorf("configure login: %w", err)
 	}
+	streamLimits, err := streamLimitsFromEnvironment()
+	if err != nil {
+		return err
+	}
 	var scanner *library.Scanner
 	if libraryDir := os.Getenv("BOOKSONIC_LIBRARY_DIR"); libraryDir != "" {
 		scanner, err = library.NewScanner(libraryDir, database, log.Default())
 		if err != nil {
 			return fmt.Errorf("configure audiobook library: %w", err)
 		}
+		defer func() {
+			if err := scanner.Close(); err != nil {
+				log.Printf("close audiobook library: %v", err)
+			}
+		}()
 	}
-	handler, err := server.NewRESTHandler(authenticator, scanner, database, log.Default())
+	restHandler, err := server.NewRESTHandlerWithLimits(authenticator, scanner, database, streamLimits, log.Default())
 	if err != nil {
 		return fmt.Errorf("configure REST API: %w", err)
 	}
-	httpServer := &http.Server{
-		Addr:              listenAddress(),
-		Handler:           handler,
-		ReadHeaderTimeout: 5 * time.Second,
-		IdleTimeout:       60 * time.Second,
+	manager, err := users.NewManager(credentials, database)
+	if err != nil {
+		return fmt.Errorf("configure user management: %w", err)
 	}
+	adminHandler, err := server.NewAdminHandler(authenticator, manager, database, scanner, log.Default())
+	if err != nil {
+		return fmt.Errorf("configure administration: %w", err)
+	}
+	handler := http.NewServeMux()
+	handler.Handle("/admin", adminHandler)
+	handler.Handle("/admin/", adminHandler)
+	handler.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			http.Redirect(w, r, "/admin/", http.StatusSeeOther)
+			return
+		}
+		restHandler.ServeHTTP(w, r)
+	})
+	httpServer := newHTTPServer(listenAddress(), handler, streamLimits.MaxHeaderBytes)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -112,6 +135,16 @@ func listenAddress() string {
 		address = "127.0.0.1:4041"
 	}
 	return address
+}
+
+func newHTTPServer(address string, handler http.Handler, maxHeaderBytes int) *http.Server {
+	return &http.Server{
+		Addr:              address,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    maxHeaderBytes,
+	}
 }
 
 func runUser(args []string, stdin io.Reader, stdout io.Writer) error {
@@ -215,7 +248,55 @@ func openDatabase(ctx context.Context) (*store.SQLite, error) {
 	return database, nil
 }
 
+func streamLimitsFromEnvironment() (server.StreamLimits, error) {
+	limits := server.DefaultStreamLimits()
+	settings := []struct {
+		name   string
+		target *int
+	}{
+		{"BOOKSONIC_MAX_STREAMS_PER_USER", &limits.MaxStreamsPerUser},
+		{"BOOKSONIC_MAX_STREAMS_TOTAL", &limits.MaxStreamsTotal},
+		{"BOOKSONIC_MAX_TRANSCODES_PER_USER", &limits.MaxTranscodesPerUser},
+		{"BOOKSONIC_MAX_TRANSCODES_TOTAL", &limits.MaxTranscodesTotal},
+		{"BOOKSONIC_MAX_HEADER_BYTES", &limits.MaxHeaderBytes},
+	}
+	for _, setting := range settings {
+		value := os.Getenv(setting.name)
+		if value == "" {
+			continue
+		}
+		parsed, err := strconv.Atoi(value)
+		if err != nil {
+			return server.StreamLimits{}, fmt.Errorf("%s must be a whole number: %w", setting.name, err)
+		}
+		*setting.target = parsed
+	}
+	if value := os.Getenv("BOOKSONIC_TRANSCODE_TIMEOUT"); value != "" {
+		timeout, err := time.ParseDuration(value)
+		if err != nil {
+			return server.StreamLimits{}, fmt.Errorf("BOOKSONIC_TRANSCODE_TIMEOUT must be a duration such as 8h: %w", err)
+		}
+		limits.TranscodeTimeout = timeout
+	}
+	if err := limits.Validate(); err != nil {
+		return server.StreamLimits{}, fmt.Errorf("invalid stream settings: %w", err)
+	}
+	return limits, nil
+}
+
 func credentialsFromEnvironment() (*auth.Credentials, error) {
+	if keyPath := os.Getenv("BOOKSONIC_CREDENTIAL_KEY_FILE"); keyPath != "" {
+		key, err := credentialKeyFromFile(keyPath)
+		if err != nil {
+			return nil, fmt.Errorf("read credential key file: %w", err)
+		}
+		credentials, err := auth.NewCredentials(key)
+		if err != nil {
+			return nil, fmt.Errorf("configure credential encryption: %w", err)
+		}
+		return credentials, nil
+	}
+
 	keyHex := os.Getenv("BOOKSONIC_CREDENTIAL_KEY")
 	if keyHex == "" {
 		return nil, errors.New("BOOKSONIC_CREDENTIAL_KEY must contain a 64-character hexadecimal key")
@@ -229,6 +310,47 @@ func credentialsFromEnvironment() (*auth.Credentials, error) {
 		return nil, fmt.Errorf("configure credential encryption: %w", err)
 	}
 	return credentials, nil
+}
+
+func credentialKeyFromFile(path string) (key []byte, returnErr error) {
+	// #nosec G703 G304 -- this path comes from operator configuration, not an HTTP request.
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open file: %w", err)
+	}
+	defer func() {
+		if err := file.Close(); err != nil {
+			if returnErr == nil {
+				returnErr = fmt.Errorf("close file: %w", err)
+			}
+			key = nil
+		}
+	}()
+
+	info, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("inspect file: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("key file must be a regular file")
+	}
+	if info.Mode().Perm()&0077 != 0 {
+		return nil, errors.New("key file must not be readable or writable by other users")
+	}
+
+	data, err := io.ReadAll(io.LimitReader(file, 67))
+	if err != nil {
+		return nil, fmt.Errorf("read file: %w", err)
+	}
+	if len(data) > 66 {
+		return nil, errors.New("key file must contain a 64-character hexadecimal key")
+	}
+	keyHex := strings.TrimSpace(string(data))
+	key, err = hex.DecodeString(keyHex)
+	if err != nil || len(key) != 32 {
+		return nil, errors.New("key file must contain a 64-character hexadecimal key")
+	}
+	return key, nil
 }
 
 func readPassword(stdin io.Reader) (string, error) {

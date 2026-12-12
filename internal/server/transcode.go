@@ -17,10 +17,7 @@ import (
 	"time"
 )
 
-const (
-	maxConcurrentAudioTransfers = 8
-	transcodeTimeout            = 12 * time.Hour
-)
+const transcodeTimeout = 8 * time.Hour
 
 type transcodeOptions struct {
 	format  string
@@ -82,7 +79,7 @@ func parseTranscodeOptions(query url.Values, name string) (*transcodeOptions, er
 }
 
 func (h *RESTHandler) transcode(w http.ResponseWriter, r *http.Request, file *os.File, options transcodeOptions) {
-	ctx, cancel := context.WithTimeout(r.Context(), transcodeTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), h.limits.TranscodeTimeout)
 	defer cancel()
 	args := []string{
 		"-hide_banner", "-loglevel", "error", "-nostdin",

@@ -92,6 +92,52 @@ func userMatchesPassword(t *testing.T, credentials *auth.Credentials, user auth.
 	return got == want
 }
 
+func TestChangePasswordPersistsEncryptedCredential(t *testing.T) {
+	ctx := context.Background()
+	database, err := OpenSQLite(ctx, filepath.Join(t.TempDir(), "booksonic.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	credentials, err := auth.NewCredentials(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager, err := users.NewManager(credentials, database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Create(ctx, "listener", "old-password", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.ChangePassword(ctx, "listener", "new-password"); err != nil {
+		t.Fatal(err)
+	}
+	user, err := database.FindUser(ctx, "listener")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(user.EncryptedPassword) == "new-password" || !userMatchesPassword(t, credentials, user, "new-password") {
+		t.Fatal("new password was not stored encrypted")
+	}
+	authenticator, err := auth.NewAuthenticator(credentials, database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := authenticator.Authenticate(ctx, "client", "listener", auth.Login{Password: "old-password"}); !errors.Is(err, auth.ErrInvalidCredentials) {
+		t.Fatalf("old password authentication: %v", err)
+	}
+	if _, err := authenticator.Authenticate(ctx, "client", "listener", auth.Login{Password: "new-password"}); err != nil {
+		t.Fatalf("new password authentication: %v", err)
+	}
+	if err := manager.ChangePassword(ctx, "missing", "new-password"); !errors.Is(err, auth.ErrUserNotFound) {
+		t.Fatalf("changing a missing user's password: %v", err)
+	}
+	if err := manager.ChangePassword(ctx, "listener", ""); !errors.Is(err, users.ErrInvalidInput) {
+		t.Fatalf("empty password: %v", err)
+	}
+}
+
 func TestLibraryScanPersistenceAndReplacement(t *testing.T) {
 	ctx := context.Background()
 	database, err := OpenSQLite(ctx, filepath.Join(t.TempDir(), "booksonic.db"))

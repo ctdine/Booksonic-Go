@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"sync"
@@ -18,6 +19,7 @@ type User struct {
 	Username          string
 	EncryptedPassword []byte
 	Admin             bool
+	CredentialVersion [sha256.Size]byte
 }
 
 type UserStore interface {
@@ -51,6 +53,7 @@ type Authenticator struct {
 const (
 	maxFailures = 5
 	maxClients  = 4096
+	maxUsername = 256
 	lockPeriod  = time.Minute
 )
 
@@ -70,6 +73,9 @@ func (a *Authenticator) Authenticate(ctx context.Context, client, username strin
 	if client == "" {
 		return User{}, errors.New("client address is required")
 	}
+	if len(username) > maxUsername {
+		return User{}, ErrInvalidCredentials
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -81,8 +87,19 @@ func (a *Authenticator) Authenticate(ctx context.Context, client, username strin
 	}
 	key := attemptKey{client: client, username: username}
 	current, exists := a.attempts[key]
-	if current.failures >= maxFailures || (!exists && len(a.attempts) >= maxClients) {
+	if current.failures >= maxFailures {
 		return User{}, ErrRateLimited
+	}
+	if !exists && len(a.attempts) >= maxClients {
+		var oldestKey attemptKey
+		var oldestExpiry time.Time
+		for candidate, value := range a.attempts {
+			if oldestExpiry.IsZero() || value.expires.Before(oldestExpiry) {
+				oldestKey = candidate
+				oldestExpiry = value.expires
+			}
+		}
+		delete(a.attempts, oldestKey)
 	}
 
 	user, err := a.users.FindUser(ctx, username)
@@ -110,6 +127,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, client, username strin
 		return User{}, ErrInvalidCredentials
 	}
 	delete(a.attempts, key)
+	user.CredentialVersion = sha256.Sum256(user.EncryptedPassword)
 	user.EncryptedPassword = nil
 	return user, nil
 }

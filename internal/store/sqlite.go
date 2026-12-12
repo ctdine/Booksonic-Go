@@ -157,6 +157,22 @@ func (s *SQLite) CreateUser(ctx context.Context, user auth.User) error {
 	return nil
 }
 
+func (s *SQLite) UpdateUserPassword(ctx context.Context, username string, encrypted []byte) error {
+	result, err := s.db.ExecContext(ctx,
+		"UPDATE users SET encrypted_password = ? WHERE username = ?", encrypted, username)
+	if err != nil {
+		return fmt.Errorf("update user password: %w", err)
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("check password update: %w", err)
+	}
+	if rows == 0 {
+		return auth.ErrUserNotFound
+	}
+	return nil
+}
+
 func (s *SQLite) ListUsers(ctx context.Context) ([]auth.User, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT username, is_admin FROM users ORDER BY username")
 	if err != nil {

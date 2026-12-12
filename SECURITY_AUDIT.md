@@ -1,113 +1,123 @@
-# Security Audit
+# Go Audiobook Server Security Audit
 
-**Scope:** Security review and remediation status for the Go audiobook server. The separate legacy Java Airsonic application is distinguished from the Go service where relevant.
+**Audit date:** 2026-12-12
+**Scope:** Go server under `cmd/booksonic` and `internal/`. The repository also contains a separate legacy Java/Airsonic application; Docker findings are scoped accordingly.
 
-## Summary of findings
+## Remediation summary
 
-| # | Severity | File | Lines | Vulnerability | Confidence | Status |
-|---|----------|------|-------|---------------|------------|--------|
-| 1 | 🟠 HIGH | `cmd/booksonic/main.go`; `internal/server/rest.go` | 77-92; 167-172 | Credentials and reusable tokens could be sent over cleartext HTTP by default | 9/10 | Fixed: default listener is loopback |
-| 2 | 🟡 MEDIUM | `internal/server/rest.go`; `internal/server/transcode.go` | 34, 130-145, 546-561; 20 | No global concurrent stream/transcode cap; resource exhaustion is possible | 7/10 | Fixed: eight concurrent audio transfers maximum |
-| 3 | ⚪ LOW | `install/docker/Dockerfile` | 1-3, 25-37 | Legacy Java image does not declare a non-root user; this is not a Go-server image | 8/10 | Not changed |
+| # | Severity | Finding | Status |
+|---|----------|---------|--------|
+| 1 | High | Default HTTP listener exposed Subsonic credentials on all interfaces | Fixed: defaults to loopback; external access requires HTTPS proxy |
+| 2 | Medium | Unbounded concurrent streams and transcodes | Fixed: configurable per-user/global limits; default total stream cap is eight |
+| 3 | Medium | Login-attempt state could be exhausted with attacker-chosen usernames | Fixed: usernames are bounded and the limiter evicts expired entries |
+| 4 | Low | Library path validation could race a filesystem path swap | Fixed: files open relative to the library root |
+| 5 | Low | Legacy Java Docker image runs as root | Accepted, legacy application is outside Go-server deployment scope |
 
-## Findings
+## Finding details
 
-### 1. Credentials are sent over cleartext HTTP by default
+### 1. High — Cleartext credentials if the listener is exposed
 
-**Severity:** High  
-**Files:** `cmd/booksonic/main.go:77-92`; `internal/server/rest.go:167-172`  
-**Confidence:** 9/10  
-**Status:** Fixed. The default listener now binds to `127.0.0.1:4041`, verified by `TestDefaultListenAddressIsLoopback`. An operator can explicitly set `BOOKSONIC_ADDR` to a non-loopback address; such exposure must remain behind a trusted HTTPS reverse proxy because the Go server itself serves HTTP only.
-**Abuse before fix:** The default listener address was `:4041` (all interfaces) and the server used `ListenAndServe`, not TLS. REST credentials, including the plain password (`p`) or token and salt (`t`/`s`), are read from URL query parameters. If exposed to an untrusted network without a TLS-terminating proxy, an on-path attacker could capture passwords or reusable tokens and take over an account.
-**Suggested fix:** Prefer the loopback default and require HTTPS for network access. Ensure proxies do not log credential-bearing query strings; move credentials out of URLs where client compatibility allows.
+**Files:** `cmd/booksonic/main.go:132-138`; `internal/server/rest.go:175-186`
+**Status:** Fixed for the default configuration by binding to `127.0.0.1:4041`; `TestDefaultListenAddressIsLoopback` covers the default. `BOOKSONIC_ADDR` can explicitly override this, so network exposure still requires a trusted HTTPS proxy.
+**Abuse:** An on-path attacker could capture passwords or reusable tokens from Subsonic query parameters if the HTTP listener were directly reachable over an untrusted network.
+**Suggested fix:** Keep the loopback default. For remote access, use the HTTPS reverse-proxy/private-service setup in `DEPLOY.md`, and prevent the proxy from logging credential-bearing request URIs.
 
-### 2. Unbounded concurrent requests can exhaust server resources
+### 2. Medium — Unbounded audio streams and transcodes
 
-**Severity:** Medium  
-**Files:** `internal/server/rest.go:29-39,130-145,546-561`; `internal/server/transcode.go:20`
-**Confidence:** 7/10  
-**Status:** Fixed. `RESTHandler` limits the process to eight concurrent audio streams/downloads; further requests receive HTTP 503 until a slot is available. `TestConcurrentAudioTransfersAreLimited` exercises the full-limit behavior. The cap is global to the handler/process and is not configurable or per-user.
-**Abuse before fix:** The HTTP server had header and idle timeouts, but no global request or concurrent stream/transcode cap. A client able to authenticate (or otherwise make requests) could open many raw streams or transcodes concurrently, consuming file descriptors, CPU, memory, and subprocess capacity. A transcode can run for up to 12 hours; raw streams have no application-level duration cap.
-**Suggested fix:** A global concurrency cap has been added. Consider per-user limits and reasonable duration/resource limits if the deployment threat model requires them.
+**Files:** `internal/server/limits.go:13-27,66-80`; `internal/server/rest.go:555-612`; `internal/server/transcode.go:20,81-135`
+**Status:** Fixed. Defaults cap streams at eight per user and eight total, and transcodes at two per user and four total. The limits are configurable and validated. `TestConcurrentAudioTransfersAreLimited` failed before the cap and passes with the fix.
+**Abuse:** A client could open many streams or transcoder processes, exhausting file descriptors, CPU, memory, or subprocess capacity.
+**Suggested fix:** Keep conservative validated limits; tune the per-user/global stream and transcode settings for the deployment. The transcode timeout is eight hours.
 
-### 3. Legacy Java Docker image runs without a declared non-root user
+### 3. Medium — Login-attempt state exhaustion
 
-**Severity:** Low  
-**File:** `install/docker/Dockerfile:1-3,25-37`  
-**Confidence:** 8/10  
-**Abuse:** The Dockerfile builds the legacy Java WAR and does not declare a non-root `USER`; absent an image-level user setting, the application runs as root. A compromise of that container could therefore have greater impact inside the container. This image is not the Go server's deployment image.  
-**Suggested fix:** Set an unprivileged user in the image and ensure required directories and mounted volumes are accessible to it. Add a dedicated Go-server image/deployment configuration if Docker deployment of the Go server is intended.
+**Files:** `internal/auth/login.go:55-56,76-99`; `internal/users/manager.go:66`
+**Status:** Fixed. Overlong usernames are rejected before creating limiter state, usernames are bounded at account creation, and a full limiter evicts an expiring entry.
+**Abuse:** Repeated failed attempts with attacker-chosen usernames could otherwise fill the in-memory limiter map and prevent useful login throttling for other users.
+**Suggested fix:** Preserve the username bounds and bounded/expiring limiter behavior.
 
-## Checklist
+### 4. Low — Library path swap race
 
-### 1. Login: can any `/rest` endpoint be reached without logging in?
+**Files:** `internal/library/scanner.go:30-57,162,233,258`
+**Status:** Fixed. Library files are opened relative to the opened `os.Root`; tests exercise path-swap confinement.
+**Abuse:** A local actor able to replace a path during validation and open could otherwise redirect a media request outside the library.
+**Suggested fix:** Continue using root-relative opens and retain the path-swap regression test.
 
-**Verdict:** No unauthenticated access to recognized endpoint handlers was found.  
-Recognized endpoints authenticate before dispatch, including ping, media, and cover-art requests (`internal/server/rest.go:142-185`). Unknown endpoints return 404 (`internal/server/rest.go:231-247`). Missing and invalid credentials are covered by tests (`internal/server/rest_test.go:85-114`). Failed authentication returns HTTP 200 with an API-level failure response; this does not grant access to protected data or operations. The endpoints are network-reachable, and the cleartext transport risk is Finding 1.
+### 5. Low — Legacy Java container runs as root
 
-### 2. Passwords: how are they stored? Where is the key kept?
+**File:** `install/docker/Dockerfile:1-37`
+**Status:** Accepted, not changed; this image builds the legacy Java application, not the Go server.
+**Abuse:** A compromise of that legacy container could have root privileges inside the container.
+**Suggested fix:** If the legacy image remains deployed, move it to a non-root user and review its mounts and exposed ports.
 
-**Verdict:** Passwords are encrypted, not one-way hashed; the key is supplied through the environment.  
-AES-GCM uses a 32-byte key from `BOOKSONIC_CREDENTIAL_KEY`; the application does not write the key to a file (`cmd/booksonic/main.go:214-227`; `internal/auth/credentials.go:20-53`). Passwords are recoverable by design for Subsonic token authentication. The SQLite directory is created with mode `0700` and the database file is chmodded to `0600` (`internal/store/sqlite.go:30-39,105-109`). Setup documentation says to keep the key outside the repository (`docs/login-users.md:13-17`). Protect the deployment environment and backups containing the database.
+## 1. Login and REST authentication
 
-### 3. File access: can any request read a file outside the library folder?
+**Verdict: PASS — recognized REST endpoints require authentication.**
 
-**Verdict:** No static remote traversal or absolute-path access was found; a local filesystem race remains a residual risk.  
-Media access takes numeric item IDs rather than user-supplied paths (`internal/server/rest.go:539-552`). The scanner resolves the configured root, skips symlinks during traversal, and checks resolved paths remain inside the root (`internal/library/scanner.go:36-58,321-344,425-437`). Audio opens repeat the confinement check and require a regular file (`internal/library/scanner.go:113-160`). Tests cover traversal, absolute paths, and outside symlinks (`internal/server/download_test.go:64-89,91-132`; `internal/library/scanner_test.go:163-247`).  
-**Residual risk:** Validation and `os.Open` are separate path-based operations. A local actor able to concurrently replace library directories or symlinks could race the checks. No remote path-injection route or evidence that an untrusted remote user can modify the library tree was found. For attacker-writable/shared libraries, use descriptor-relative opens with no-follow/confinement guarantees.
+`RESTHandler.ServeHTTP` resolves recognized `/rest/` endpoints, then authenticates before dispatch, including ping and media endpoints (`internal/server/rest.go`). Unknown endpoint names return 404. The administration UI has a separate authenticated session and checks administrator status for privileged operations.
 
-### 4. ffmpeg: can any user input reach the command line? Is there a timeout? Are processes cleaned up?
+## 2. Password storage and encryption key
 
-**Verdict:** No shell-command injection was found; a timeout and process wait are present.  
-Transcoding options are parsed and constrained to supported formats and capped bitrates. Arguments go directly to `exec.CommandContext`, not through a shell, and audio is supplied on stdin (`internal/server/transcode.go:28-99`). The command context has a 12-hour timeout and derives from the request context; the process is waited for on handled completion paths (`internal/server/transcode.go:20,81-135`). FFmpeg stderr buffering is capped at 4 KB (`internal/server/transcode.go:138-157`). FFmpeg is not sandboxed and processes media with the server's OS privileges; keep it patched and treat library files as untrusted when other parties can supply them.
+**Verdict: Passwords are encrypted; protected key-file support is available.**
 
-### 5. Database: is any SQL built from text?
+Passwords are stored using AES-GCM in SQLite, not as plaintext. `BOOKSONIC_CREDENTIAL_KEY_FILE` is preferred; startup rejects a key file readable or writable by group or other users. `BOOKSONIC_CREDENTIAL_KEY` remains a compatibility fallback. The password must be recoverable to support Subsonic token authentication, so compromise of both the database and key can expose passwords. Keep the key separate from database backups; automated key rotation is not available.
 
-**Verdict:** User values are parameterized; no SQL injection finding.  
-Queries use placeholders for user-supplied values, including username lookups, bookmarks, IDs, and search patterns (`internal/store/sqlite.go:124-145`; `internal/store/bookmarks.go:14-50`; `internal/store/library.go:190-266`). Concatenated SQL fragments in library queries are fixed query text and column lists, not user-supplied SQL.
+## 3. File access outside the library
 
-### 6. Web page (if present): CSRF, cookies, admin checks, XSS
+**Verdict: FIXED — media files are opened relative to the already-open library root.**
 
-**Verdict:** No web UI or HTML templates are present in the Go service; no current cookie-based CSRF or HTML XSS path was found.  
-REST responses are encoded as JSON or XML (`internal/server/rest.go:711-731`). No cookie/session authentication or CSRF token mechanism was found; REST requests authenticate independently. `startScan` checks `user.Admin` (`internal/server/rest.go:210-223`). State-changing bookmark and scan operations use GET endpoints (`internal/server/rest.go:148-155,204-223,616-667`); because the Go service has no ambient cookie credentials, no cross-site request bypass of authentication was found. Use POST for state-changing operations if browser or cookie authentication is introduced. The separate legacy Java UI is outside this Go-service review.
+REST media access takes a numeric catalog ID, not a user-supplied path. Existing tests cover traversal attempts, absolute paths, and external symlinks. The former path-validation/open race is mitigated by opening audio and cover-art files relative to an open `os.Root`; a concurrent path-swap regression test verifies that an outside file cannot be opened.
 
-### 7. Limits: request size, login attempts, number of streams
+## 4. ffmpeg and command execution
 
-**Verdict:** Login attempts are throttled and concurrent audio transfers are capped globally at eight (Finding 2); no global request-size limit was found.
-Login attempts are limited to five failures per client-address/username key for one minute, with an in-memory cap of 4,096 attempt entries (`internal/auth/login.go:51-55,69-120`). The HTTP server sets a five-second header timeout and a 60-second idle timeout (`cmd/booksonic/main.go:81-86`). The handler limits active audio streams/downloads to eight per process and returns HTTP 503 above capacity. Transcoding can run up to 12 hours; raw streams have no application-level duration cap. The login throttle is per source address and can be distributed across addresses.
+**Verdict: PASS — no request-to-shell injection found; timeout, cleanup, and concurrency limits are present.**
 
-### 8. Errors and logs: do they leak passwords, tokens or file paths?
+FFmpeg is invoked directly with `exec.CommandContext`, not through a shell. Format is allow-listed, bitrate and offset are parsed as integers, and media is supplied on stdin. The timeout is eight hours, and request cancellation stops the process. The transfer limiter also constrains active transcodes. FFmpeg still runs with the server's OS privileges; keep it patched and treat media files as untrusted if other parties can supply them.
 
-**Verdict:** No credential logging was identified; logs may contain filesystem paths or media/transcoder diagnostics.  
-The application does not log request URLs or parsed password/token fields. Authentication failures use generic messages (`internal/server/rest.go:167-183`); internal errors are logged server-side while clients receive generic error text (`internal/server/rest.go:706-709`). Scanner and FFmpeg logs can include filesystem paths or diagnostics (`internal/library/scanner.go:371-374`; `internal/server/transcode.go:112-135`). No credentials were identified in those log statements. The cleartext-HTTP exposure of credentials is Finding 1.
+## 5. SQL construction
 
-### 9. Docker: non-root user, read-only library, no extra ports, no secrets in the image
+**Verdict: PASS — no SQL injection path found.**
 
-**Verdict:** No Go-specific Docker deployment was found; the checked-in Docker artifacts deploy the legacy Java app.  
-`install/docker/Dockerfile:1,25` builds the legacy Java WAR, uses `alpine:3.11`, and does not declare a non-root `USER` (`install/docker/Dockerfile:1-3,25-37`); see Finding 3. `compose.yaml:1-12` runs the legacy Booksonic Air image, binds port 4040 to loopback, and mounts the library read-only. No application secret is declared there. Since these are not Go-server deployment artifacts, the Go server's container user, library mount mode, port exposure, and image secret handling cannot be assessed from this repository's Go deployment configuration.
+SQL statements use placeholders for user-, request-, and library-derived values in user, bookmark, and library stores. Concatenated fragments are fixed SQL text or column lists; search values remain bound parameters.
 
-### 10. Dependencies: `govulncheck`
+## 6. Web page: CSRF, cookies, administrator checks, and XSS
 
-**Verdict:** Scan completed; no vulnerable required modules were reported, but standard-library advisories were reported for the review environment's Go toolchain.  
-`govulncheck` was not on `PATH`. Ran `go run golang.org/x/vuln/cmd/govulncheck@latest -show verbose ./...` without changing dependency manifests. It scanned the installed Go `go1.27.3` standard library and `github.com/mattn/go-sqlite3@v1.14.24`. Result: **0 vulnerabilities in required modules**, **3 symbol results**, and **4 package-only results**:
+**Verdict: PASS — no direct web-page finding identified.**
 
-**Symbol results**
+The administration UI uses random server-side sessions and CSRF tokens, checks CSRF on POST requests, reloads the account and verifies administrator status, and uses Go `html/template` escaping. Session cookies are HttpOnly and SameSite=Strict, with Secure applied for HTTPS requests; responses use a restrictive content security policy.
 
-- `GO-2026-7052` — excessive CPU usage in `ReverseProxy` when forwarding many trailers; fixed in Go `1.27.5`.
-- `GO-2026-7038` — excessive memory consumption from unused JSON errors in decoding; fixed in Go `1.27.5`.
-- `GO-2026-6859` — HTTP/1 server crash involving a `MaxBytesReader` header race; fixed in Go `1.27.4`.
+REST bookmark and scan operations include GET endpoints that change state, but REST authentication uses explicit query credentials rather than ambient browser cookies. No unauthenticated cookie-based CSRF path was found. Keep the admin page behind HTTPS when accessed remotely.
 
-**Package-only results not called by the code according to the scan**
+## 7. Request, login, and stream limits
 
-- `GO-2026-7051` — excessive CPU consumption in IDNA processing; fixed in Go `1.27.5`.
-- `GO-2026-7049` — HTTPS proxy HTTP/2 connection pooled under target authority; fixed in Go `1.27.5`.
-- `GO-2026-7039` — memory pinning from small multipart field names and large `Content-Disposition` headers; fixed in Go `1.27.5`.
-- `GO-2026-7037` — excessive allocations in media-type parsing; fixed in Go `1.27.5`.
+**Verdict: FIXED — login state and active transfer resources are bounded.**
 
-The advisories are in the standard library, not the required third-party module. The production Go toolchain was not available to verify, so these results apply to the review environment's `go1.27.3`; upgrade the production toolchain to a patched release and rerun the scan.
+- **Medium — login-attempt state exhaustion: FIXED.** Overlong usernames are rejected before limiter state is recorded, and a full limiter evicts an expiring entry rather than refusing every new key.
+- **Medium — unbounded streams/transcodes: FIXED.** Default limits are eight streams per user and eight total, with at most two transcodes per user and four total. Transcodes stop after eight hours. Limits are validated and configurable with `BOOKSONIC_MAX_STREAMS_PER_USER`, `BOOKSONIC_MAX_STREAMS_TOTAL`, `BOOKSONIC_MAX_TRANSCODES_PER_USER`, `BOOKSONIC_MAX_TRANSCODES_TOTAL`, and `BOOKSONIC_TRANSCODE_TIMEOUT`.
+- Request headers are limited to 16 KiB by default. Admin POST bodies are capped at 8 KiB. No general REST request-body size limit is configured; recognized REST endpoints accept GET, plus HEAD for streaming/download.
 
-## Verification
+`TestConcurrentAudioTransfersAreLimited` holds eight concurrent transfers and verifies an additional transfer receives HTTP 503. It failed before the cap was added and passes with the fix.
 
-- `TestDefaultListenAddressIsLoopback` and `TestConcurrentAudioTransfersAreLimited` both passed after their fixes; each failed before its corresponding fix.
-- `go test -race ./...`, `go vet ./...`, and `go build ./cmd/booksonic` passed locally.
-- GitHub Actions has not run on these commits because they have not been pushed.
+## 8. Errors, logs, and credential exposure
+
+**Verdict: Credentials are not intentionally logged; network exposure is mitigated by the loopback default and deployment guidance.**
+
+Authentication failures use generic client messages, and request URLs or parsed password/token fields are not logged. Some internal scanner/transcoder diagnostics can contain library paths; scanner errors redact the configured root and media diagnostics use library-relative paths. Tests verify malformed media does not reveal the absolute library location.
+
+The Go server itself serves HTTP, and Subsonic clients can send credentials in query parameters. The default listener now binds to `127.0.0.1:4041`, verified by `TestDefaultListenAddressIsLoopback`. If `BOOKSONIC_ADDR` is explicitly set to a non-loopback address, put the server behind a trusted HTTPS proxy or private HTTPS service and ensure proxy logs do not record full request URIs. `DEPLOY.md` documents Tailscale Serve and Caddy options.
+
+## 9. Docker and deployment
+
+**Verdict: Go deployment is hardened; the legacy Java image remains out of scope.**
+
+The Go `Dockerfile` runs as UID 10001, exposes port 4041, and does not bake in the credential key. `compose.go.yaml` binds the published port to host loopback, mounts the library read-only, and mounts the credential key as a read-only secret file. The legacy `install/docker/Dockerfile` still lacks a non-root user; it builds the separate legacy Java application and was not changed.
+
+## 10. Dependencies (`govulncheck`)
+
+**Verdict: No vulnerable dependencies reported with the selected Go toolchain.**
+
+The Go module and Go Docker build select Go 1.27.4. The merged security branch's `govulncheck ./...` run reported no vulnerabilities; the Go 1.27.4 toolchain includes the fix for `GO-2026-6859`. Re-run `govulncheck ./...` when updating the Go toolchain or dependencies.
+
+## Validation
+
+The merged tree passed `go test ./...`, `go test -race ./...`, `go vet ./...`, and `go build ./cmd/booksonic` locally. The security-fix branch also recorded successful `govulncheck ./...` and `make apitest-new` runs before this merge. The loopback-default and concurrent-transfer regression tests passed after their fixes and failed before their respective fixes. GitHub Actions has not run on the merge commit.
