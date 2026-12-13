@@ -62,6 +62,7 @@
     <nav class="sidebar-nav" aria-label="Administration">
       <a href="#users" class="nav-link"><span class="nav-icon" aria-hidden="true">01</span> Users</a>
       <a href="#library" class="nav-link"><span class="nav-icon" aria-hidden="true">02</span> Library scan</a>
+      {{if .Configured}}<a href="/admin/covers" class="nav-link"><span class="nav-icon" aria-hidden="true">03</span> Book covers</a>{{end}}
     </nav>
     <div class="sidebar-footer">
       <span class="sidebar-account-label">SIGNED IN AS</span>
@@ -92,13 +93,44 @@
       </div>
       <div class="users-grid">
         <div class="card user-list-card">
-          <div class="card-heading"><div><h3>Current users</h3><p>Your listening community.</p></div></div>
+          <div class="card-heading"><div><h3>Current users</h3><p>Select a user to manage their account.</p></div></div>
           <ul class="user-list">
             {{range .Users}}
-            <li class="user-row">
-              <span class="user-avatar" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8" r="3.2"></circle><path d="M5.5 19c.6-3.3 2.9-5 6.5-5s5.9 1.7 6.5 5"></path></svg></span>
-              <span class="user-name">{{.Username}}</span>
-              <span class="role-badge{{if .Admin}} role-admin{{end}}">{{if .Admin}}Administrator{{else}}Listener{{end}}</span>
+            <li class="user-item">
+              <details>
+                <summary class="user-row">
+                  <span class="user-avatar" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8" r="3.2"></circle><path d="M5.5 19c.6-3.3 2.9-5 6.5-5s5.9 1.7 6.5 5"></path></svg></span>
+                  <span class="user-name">{{.Username}}</span>
+                  <span class="role-badge{{if .Admin}} role-admin{{end}}">{{if .Admin}}Administrator{{else}}Listener{{end}}</span>
+                  <span class="user-expand" aria-hidden="true">+</span>
+                </summary>
+                <div class="user-actions">
+                  <form class="form-stack" method="post" action="/admin/users/role">
+                    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                    <input type="hidden" name="username" value="{{.Username}}">
+                    <label class="field">Role for {{.Username}}
+                      <select name="role" required>
+                        <option value="listener" {{if not .Admin}}selected{{end}}>Listener</option>
+                        <option value="admin" {{if .Admin}}selected{{end}}>Administrator</option>
+                      </select>
+                    </label>
+                    <button class="button button-secondary" type="submit">Update role</button>
+                  </form>
+                  <form class="form-stack" method="post" action="/admin/users/password">
+                    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                    <input type="hidden" name="username" value="{{.Username}}">
+                    <label class="field">New password for {{.Username}} <input type="password" name="password" autocomplete="new-password" required></label>
+                    <label class="field">Confirm new password <input type="password" name="confirm" autocomplete="new-password" required></label>
+                    <button class="button button-secondary" type="submit">Change password</button>
+                  </form>
+                  <form class="form-stack user-remove" method="post" action="/admin/users/remove">
+                    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                    <input type="hidden" name="username" value="{{.Username}}">
+                    <label class="checkbox-field"><input type="checkbox" name="confirm" value="1" required> <span>Remove {{.Username}} and permanently delete their bookmarks.</span></label>
+                    <button class="button button-danger" type="submit">Remove user</button>
+                  </form>
+                </div>
+              </details>
             </li>
             {{end}}
           </ul>
@@ -111,25 +143,6 @@
             <label class="field">Password <input type="password" name="password" autocomplete="new-password" required></label>
             <label class="checkbox-field"><input type="checkbox" name="admin" value="1"> <span>Give administrator access</span></label>
             <button class="button button-primary" type="submit">Add user <span aria-hidden="true">&rarr;</span></button>
-          </form>
-        </div>
-        <div class="card">
-          <div class="card-heading"><div><h3>Change password</h3><p>Set a new password for a user.</p></div><span class="card-icon card-icon-key" aria-hidden="true">#</span></div>
-          <form class="form-stack" method="post" action="/admin/users/password">
-            <input type="hidden" name="csrf" value="{{.CSRF}}">
-            <label class="field">User <select name="username" required>{{range .Users}}<option value="{{.Username}}">{{.Username}}</option>{{end}}</select></label>
-            <label class="field">New password <input type="password" name="password" autocomplete="new-password" required></label>
-            <label class="field">Confirm new password <input type="password" name="confirm" autocomplete="new-password" required></label>
-            <button class="button button-secondary" type="submit">Change password <span aria-hidden="true">&rarr;</span></button>
-          </form>
-        </div>
-        <div class="card">
-          <div class="card-heading"><div><h3>Remove a user</h3><p>Removing a user also permanently deletes their bookmarks.</p></div></div>
-          <form class="form-stack" method="post" action="/admin/users/remove">
-            <input type="hidden" name="csrf" value="{{.CSRF}}">
-            <label class="field">User <select name="username" required><option value="" selected disabled>Choose a user</option>{{range .Users}}<option value="{{.Username}}">{{.Username}}</option>{{end}}</select></label>
-            <label class="checkbox-field"><input type="checkbox" name="confirm" value="1" required> <span>I understand this permanently removes the user and their bookmarks.</span></label>
-            <button class="button button-danger" type="submit">Remove user <span aria-hidden="true">&rarr;</span></button>
           </form>
         </div>
       </div>
@@ -167,6 +180,118 @@
     <footer class="page-footer">BOOKSONIC <span aria-hidden="true">&middot;</span> MADE FOR LISTENING</footer>
   </main>
 </div>
+</body>
+</html>
+{{end}}
+
+{{define "cover-list"}}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Book covers | Booksonic</title>
+  <link rel="stylesheet" href="/admin/style.css">
+</head>
+<body>
+<main class="cover-shell">
+  <a class="cover-back" href="/admin/">&larr; Administration</a>
+  <header class="page-header"><div>
+    <p class="eyebrow">YOUR COLLECTION</p><h1>Book covers</h1>
+    <p class="page-description">Find missing artwork or replace an existing cover.</p>
+  </div></header>
+  <form class="card cover-filter" method="get" action="/admin/covers">
+    <label class="field">Find a book or author <input name="q" value="{{.Query}}" maxlength="256"></label>
+    <label class="checkbox-field"><input type="checkbox" name="missing" value="1" {{if .Missing}}checked{{end}}> <span>Only books without artwork</span></label>
+    <button class="button button-secondary" type="submit">Filter books</button>
+  </form>
+  <div class="cover-list">
+    {{range .Books}}
+    <div class="card cover-row">
+      <div>
+        <h3>{{.Item.Title}}</h3>
+        <p>{{if .Author}}{{.Author}} &middot; {{end}}{{if .HasArt}}Artwork available{{else}}No artwork found{{end}}</p>
+      </div>
+      <a class="button button-secondary" href="/admin/covers/book?id={{.Item.ID}}">Manage cover &rarr;</a>
+    </div>
+    {{else}}<p class="section-description">No matching books on this page. Scan the library if your books are not listed.</p>{{end}}
+  </div>
+  <div class="cover-pagination">
+    {{if .Next}}<a class="button button-secondary" href="{{.Next}}">Next books &rarr;</a>{{end}}
+    <a class="cover-back" href="/admin/covers">First page</a>
+    <span>Use your browser's Back button to return to the previous page.</span>
+  </div>
+</main>
+</body>
+</html>
+{{end}}
+
+{{define "cover-book"}}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Manage cover | Booksonic</title>
+  <link rel="stylesheet" href="/admin/style.css">
+</head>
+<body>
+<main class="cover-shell">
+  <a class="cover-back" href="/admin/covers">&larr; Book covers</a>
+  <header class="page-header"><div>
+    <p class="eyebrow">MANAGE ARTWORK</p><h1>{{.Book.Title}}</h1>
+    <p class="page-description">Choose artwork without changing your audiobook files.</p>
+  </div></header>
+  {{if .Error}}<p class="notice notice-error" role="alert">{{.Error}}</p>{{end}}
+  {{if .Notice}}<p class="notice notice-success" role="status">{{.Notice}}</p>{{end}}
+  <div class="cover-details">
+    <section class="card">
+      <h3>Current artwork</h3>
+      {{if .HasArt}}<img class="current-cover" src="/admin/covers/image?id={{.Book.ID}}" alt="Current cover for {{.Book.Title}}">{{else}}<p class="section-description">No artwork found.</p>{{end}}
+      {{if .Selected}}
+      <p class="section-description">Using your selected cover.</p>
+      <form method="post" action="/admin/covers/remove">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <input type="hidden" name="id" value="{{.Book.ID}}">
+        <button class="button button-secondary" type="submit">Restore original artwork</button>
+      </form>
+      {{else if .HasArt}}<p class="section-description">Using artwork from the library folder.</p>{{end}}
+    </section>
+    <section class="card">
+      <h3>Search Open Library</h3>
+      <p class="section-description cover-disclosure">Searching sends the title and author you enter to Open Library. Cover previews are loaded from its cover service; saving a cover may download it from Internet Archive.</p>
+      <form class="form-stack" method="post" action="/admin/covers/search">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <input type="hidden" name="id" value="{{.Book.ID}}">
+        <label class="field">Title <input name="title" value="{{.Title}}" maxlength="256" required></label>
+        <label class="field">Author (optional) <input name="author" value="{{.Author}}" maxlength="256"></label>
+        <button class="button button-primary" type="submit">Search for covers &rarr;</button>
+      </form>
+    </section>
+  </div>
+  {{if .Searched}}
+  <section class="section cover-results">
+    <div class="section-heading"><div><p class="eyebrow">OPEN LIBRARY</p><h2>Search results</h2></div></div>
+    <div class="cover-grid">
+      {{range .Results}}
+      <article class="card cover-result">
+        <img src="https://covers.openlibrary.org/b/id/{{.CoverID}}-S.jpg?default=false" alt="Cover for {{.Title}}" referrerpolicy="no-referrer" loading="lazy">
+        <h3>{{.Title}}</h3>
+        <p>{{.Authors}}{{if .Year}} ({{.Year}}){{end}}</p>
+        {{if .Key}}<a href="https://openlibrary.org{{.Key}}" target="_blank" rel="noopener noreferrer">View on Open Library</a>{{end}}
+        <form method="post" action="/admin/covers/select">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <input type="hidden" name="id" value="{{$.Book.ID}}">
+          <input type="hidden" name="cover_id" value="{{.CoverID}}">
+          <button class="button button-primary" type="submit">Use this cover</button>
+        </form>
+      </article>
+      {{else}}<p class="section-description">No covers found. Try different search terms.</p>{{end}}
+    </div>
+  </section>
+  {{end}}
+  <footer class="page-footer">Cover search powered by <a href="https://openlibrary.org/" target="_blank" rel="noopener noreferrer">Open Library</a>.</footer>
+</main>
 </body>
 </html>
 {{end}}

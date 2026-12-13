@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -67,6 +68,43 @@ func TestDurationMigrationPreservesExistingLibrary(t *testing.T) {
 	chapters, err = db.Children(ctx, roots[0].ID)
 	if err != nil || len(chapters) != 1 || chapters[0].Duration != nil {
 		t.Fatalf("changed file retained stale duration: %+v, %v", chapters, err)
+	}
+}
+
+func TestSelectedCoverPersistsIndependentlyOfCatalog(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "booksonic.db")
+	db, err := OpenSQLite(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cover := library.SelectedCover{Data: []byte("cover"), ContentType: "image/jpeg"}
+	if err := db.SaveSelectedCover(ctx, "/library", "Author/Book", cover); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SaveScan(ctx, "/library", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = OpenSQLite(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	saved, err := db.SelectedCover(ctx, "/library", "Author/Book")
+	if err != nil || !bytes.Equal(saved.Data, cover.Data) || saved.ContentType != cover.ContentType {
+		t.Fatalf("reopened cover: %+v, %v", saved, err)
+	}
+	if _, err := db.SelectedCover(ctx, "/another-library", "Author/Book"); !errors.Is(err, library.ErrCoverArtNotFound) {
+		t.Fatalf("cover leaked across library roots: %v", err)
+	}
+	if err := db.DeleteSelectedCover(ctx, "/library", "Author/Book"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SelectedCover(ctx, "/library", "Author/Book"); !errors.Is(err, library.ErrCoverArtNotFound) {
+		t.Fatalf("deleted cover still exists: %v", err)
 	}
 }
 

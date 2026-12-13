@@ -10,10 +10,12 @@ client, such as Ultrasonic.
 - Stream original audio or transcode to MP3 or Opus with FFmpeg.
 - Show chapter durations after scanning with `ffprobe` from FFmpeg 6 or newer.
 - Download individual chapters, view cover art, and save per-user bookmarks.
-- Add and remove users, change passwords, and start scans from an
+- Add and remove users, change passwords and roles, and start scans from an
   administrator page.
-- Store accounts, bookmarks, and library metadata in SQLite; audio files stay
-  in your library.
+- Search Open Library for book covers and select or restore artwork from the
+  administrator page.
+- Store accounts, bookmarks, library metadata, and selected covers in SQLite;
+  audio files and original artwork stay in your library.
 
 Booksonic Go implements a subset of the Subsonic API. It does not provide a
 full web listening interface or whole-folder ZIP downloads.
@@ -99,8 +101,10 @@ described in the [deployment guide](DEPLOY.md).
 The library scanner ignores hidden entries and symbolic links. Install
 `ffprobe` from FFmpeg 6 or newer and rescan to populate chapter durations in
 an existing library. The Docker image already includes it. Cover art is read
-from a book folder or its parent. See the [user and library guide](docs/login-users.md)
-for account management, supported transcoding options, and scan details.
+from a book folder or its parent unless an administrator selects an
+override. Searching sends the entered title and author to Open Library. See
+the [user and library guide](docs/login-users.md) for cover storage and
+privacy, account management, transcoding options, and scan details.
 
 ## Remote access and security
 

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -195,6 +196,75 @@ func (s *SQLite) Children(ctx context.Context, parentID int64) ([]library.Item, 
 	}
 	defer rows.Close()
 	return collectItems(rows)
+}
+
+func (s *SQLite) Books(ctx context.Context, root, query string, afterID int64, limit int) ([]library.Item, error) {
+	_, limit = normalizeSearchPage(0, limit)
+	if limit == 0 {
+		return []library.Item{}, nil
+	}
+	pattern := "%" + escapeLike(strings.TrimSpace(query)) + "%"
+	prefix := root
+	if !strings.HasSuffix(prefix, string(filepath.Separator)) {
+		prefix += string(filepath.Separator)
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT `+libraryItemColumns+` FROM library_items
+		WHERE library_root = ? AND is_album = 1 AND id > ?
+			AND (name LIKE ? ESCAPE '\' OR title LIKE ? ESCAPE '\'
+				OR artist LIKE ? ESCAPE '\' OR substr(parent_path, length(?) + 1) LIKE ? ESCAPE '\')
+		ORDER BY id LIMIT ?
+	`, root, afterID, pattern, pattern, pattern, prefix, pattern, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list book folders: %w", err)
+	}
+	defer rows.Close()
+	return collectItems(rows)
+}
+
+func (s *SQLite) HasSelectedCover(ctx context.Context, root, path string) (bool, error) {
+	var exists int
+	err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM selected_covers WHERE library_root = ? AND book_path = ?)", root, path).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("check selected cover: %w", err)
+	}
+	return exists == 1, nil
+}
+
+func (s *SQLite) SelectedCover(ctx context.Context, root, path string) (library.SelectedCover, error) {
+	var cover library.SelectedCover
+	err := s.db.QueryRowContext(ctx, `
+		SELECT image, content_type FROM selected_covers
+		WHERE library_root = ? AND book_path = ?
+	`, root, path).Scan(&cover.Data, &cover.ContentType)
+	if errors.Is(err, sql.ErrNoRows) {
+		return library.SelectedCover{}, library.ErrCoverArtNotFound
+	}
+	if err != nil {
+		return library.SelectedCover{}, fmt.Errorf("read selected cover: %w", err)
+	}
+	return cover, nil
+}
+
+func (s *SQLite) SaveSelectedCover(ctx context.Context, root, path string, cover library.SelectedCover) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO selected_covers (library_root, book_path, image, content_type)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(library_root, book_path) DO UPDATE SET
+			image = excluded.image, content_type = excluded.content_type
+	`, root, path, cover.Data, cover.ContentType)
+	if err != nil {
+		return fmt.Errorf("save selected cover: %w", err)
+	}
+	return nil
+}
+
+func (s *SQLite) DeleteSelectedCover(ctx context.Context, root, path string) error {
+	_, err := s.db.ExecContext(ctx, "DELETE FROM selected_covers WHERE library_root = ? AND book_path = ?", root, path)
+	if err != nil {
+		return fmt.Errorf("delete selected cover: %w", err)
+	}
+	return nil
 }
 
 func (s *SQLite) SearchArtists(ctx context.Context, rootID int64, query string, offset, limit int) ([]library.Item, error) {
