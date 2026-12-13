@@ -93,16 +93,46 @@
       </div>
       <div class="users-grid">
         <div class="card user-list-card">
-          <div class="card-heading"><div><h3>Current users</h3><p>Your listening community.</p></div></div>
+          <div class="card-heading"><div><h3>Current users</h3><p>Select a user to manage their account.</p></div></div>
           <ul class="user-list">
             {{range .Users}}
-            <li class="user-row">
-              <span class="user-avatar" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8" r="3.2"></circle><path d="M5.5 19c.6-3.3 2.9-5 6.5-5s5.9 1.7 6.5 5"></path></svg></span>
-              <span class="user-name">{{.Username}}</span>
-              <span class="role-badge{{if .Admin}} role-admin{{end}}">{{if .Admin}}Administrator{{else}}Listener{{end}}</span>
+            <li class="user-item">
+              <details>
+                <summary class="user-row">
+                  <span class="user-avatar" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8" r="3.2"></circle><path d="M5.5 19c.6-3.3 2.9-5 6.5-5s5.9 1.7 6.5 5"></path></svg></span>
+                  <span class="user-name">{{.Username}}</span>
+                  <span class="role-badge{{if .Admin}} role-admin{{end}}">{{if .Admin}}Administrator{{else}}Listener{{end}}</span>
+                  <span class="user-expand" aria-hidden="true">+</span>
+                </summary>
+                <div class="user-actions">
+                  <form class="form-stack" method="post" action="/admin/users/role">
+                    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                    <input type="hidden" name="username" value="{{.Username}}">
+                    <label class="field">Role for {{.Username}}
+                      <select name="role" required>
+                        <option value="listener" {{if not .Admin}}selected{{end}}>Listener</option>
+                        <option value="admin" {{if .Admin}}selected{{end}}>Administrator</option>
+                      </select>
+                    </label>
+                    <button class="button button-secondary" type="submit">Update role</button>
+                  </form>
+                  <form class="form-stack" method="post" action="/admin/users/password">
+                    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                    <input type="hidden" name="username" value="{{.Username}}">
+                    <label class="field">New password for {{.Username}} <input type="password" name="password" autocomplete="new-password" required></label>
+                    <label class="field">Confirm new password <input type="password" name="confirm" autocomplete="new-password" required></label>
+                    <button class="button button-secondary" type="submit">Change password</button>
+                  </form>
+                  <form class="form-stack user-remove" method="post" action="/admin/users/remove">
+                    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                    <input type="hidden" name="username" value="{{.Username}}">
+                    <label class="checkbox-field"><input type="checkbox" name="confirm" value="1" required> <span>Remove {{.Username}} and permanently delete their bookmarks.</span></label>
+                    <button class="button button-danger" type="submit">Remove user</button>
+                  </form>
+                </div>
+              </details>
             </li>
             {{end}}
-
           </ul>
         </div>
         <div class="card">
@@ -113,25 +143,6 @@
             <label class="field">Password <input type="password" name="password" autocomplete="new-password" required></label>
             <label class="checkbox-field"><input type="checkbox" name="admin" value="1"> <span>Give administrator access</span></label>
             <button class="button button-primary" type="submit">Add user <span aria-hidden="true">&rarr;</span></button>
-          </form>
-        </div>
-        <div class="card">
-          <div class="card-heading"><div><h3>Change password</h3><p>Set a new password for a user.</p></div><span class="card-icon card-icon-key" aria-hidden="true">#</span></div>
-          <form class="form-stack" method="post" action="/admin/users/password">
-            <input type="hidden" name="csrf" value="{{.CSRF}}">
-            <label class="field">User <select name="username" required>{{range .Users}}<option value="{{.Username}}">{{.Username}}</option>{{end}}</select></label>
-            <label class="field">New password <input type="password" name="password" autocomplete="new-password" required></label>
-            <label class="field">Confirm new password <input type="password" name="confirm" autocomplete="new-password" required></label>
-            <button class="button button-secondary" type="submit">Change password <span aria-hidden="true">&rarr;</span></button>
-          </form>
-        </div>
-        <div class="card">
-          <div class="card-heading"><div><h3>Remove a user</h3><p>Removing a user also permanently deletes their bookmarks.</p></div></div>
-          <form class="form-stack" method="post" action="/admin/users/remove">
-            <input type="hidden" name="csrf" value="{{.CSRF}}">
-            <label class="field">User <select name="username" required><option value="" selected disabled>Choose a user</option>{{range .Users}}<option value="{{.Username}}">{{.Username}}</option>{{end}}</select></label>
-            <label class="checkbox-field"><input type="checkbox" name="confirm" value="1" required> <span>I understand this permanently removes the user and their bookmarks.</span></label>
-            <button class="button button-danger" type="submit">Remove user <span aria-hidden="true">&rarr;</span></button>
           </form>
         </div>
       </div>

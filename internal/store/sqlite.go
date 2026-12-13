@@ -214,6 +214,32 @@ func (s *SQLite) ListUsers(ctx context.Context) ([]auth.User, error) {
 	return users, nil
 }
 
+func (s *SQLite) SetUserAdmin(ctx context.Context, username string, admin bool) error {
+	result, err := s.db.ExecContext(ctx, `
+		UPDATE users SET is_admin = ?
+		WHERE username = ? AND (? = 1 OR is_admin = 0 OR
+			(SELECT COUNT(*) FROM users WHERE is_admin = 1) > 1)
+	`, boolInt(admin), username, boolInt(admin))
+	if err != nil {
+		return fmt.Errorf("change user role: %w", err)
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("check user role change: %w", err)
+	}
+	if rows != 0 {
+		return nil
+	}
+	var exists int
+	if err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE username = ?)", username).Scan(&exists); err != nil {
+		return fmt.Errorf("find user for role change: %w", err)
+	}
+	if exists == 0 {
+		return auth.ErrUserNotFound
+	}
+	return ErrLastAdmin
+}
+
 func (s *SQLite) DeleteUser(ctx context.Context, username string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

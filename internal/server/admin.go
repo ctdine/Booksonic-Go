@@ -41,6 +41,7 @@ type adminUserStore interface {
 	FindUser(context.Context, string) (auth.User, error)
 	ListUsers(context.Context) ([]auth.User, error)
 	DeleteUser(context.Context, string) error
+	SetUserAdmin(context.Context, string, bool) error
 }
 
 type adminSession struct {
@@ -177,6 +178,8 @@ func (h *AdminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.addUser(w, r, session)
 	case r.Method == http.MethodPost && r.URL.Path == "/admin/users/password":
 		h.changePassword(w, r, session)
+	case r.Method == http.MethodPost && r.URL.Path == "/admin/users/role":
+		h.changeRole(w, r, session)
 	case r.Method == http.MethodPost && r.URL.Path == "/admin/users/remove":
 		h.removeUser(w, r, session)
 	case r.Method == http.MethodPost && r.URL.Path == "/admin/scan":
@@ -194,7 +197,7 @@ func (h *AdminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && r.URL.Path == "/admin/covers/remove":
 		h.coverRemove(w, r)
 	case r.URL.Path == "/admin/logout" || r.URL.Path == "/admin/users/add" ||
-		r.URL.Path == "/admin/users/password" || r.URL.Path == "/admin/users/remove" || r.URL.Path == "/admin/scan" ||
+		r.URL.Path == "/admin/users/password" || r.URL.Path == "/admin/users/role" || r.URL.Path == "/admin/users/remove" || r.URL.Path == "/admin/scan" ||
 		r.URL.Path == "/admin/covers/search" || r.URL.Path == "/admin/covers/select" || r.URL.Path == "/admin/covers/remove":
 		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -224,6 +227,8 @@ func (h *AdminHandler) loginPage(w http.ResponseWriter, r *http.Request) {
 		message = "Password changed. Please log in again."
 	} else if r.URL.Query().Get("notice") == "removed" {
 		message = "Your account was removed."
+	} else if r.URL.Query().Get("notice") == "demoted" {
+		message = "Your administrator access was removed."
 	}
 	h.render(w, "login", http.StatusOK, adminPage{CSRF: session.csrf, Notice: message})
 }
@@ -341,6 +346,33 @@ func (h *AdminHandler) removeUser(w http.ResponseWriter, r *http.Request, sessio
 	}
 }
 
+func (h *AdminHandler) changeRole(w http.ResponseWriter, r *http.Request, session adminSession) {
+	username, role := r.PostForm.Get("username"), r.PostForm.Get("role")
+	if username == "" || (role != "admin" && role != "listener") {
+		h.dashboard(w, r, session, http.StatusBadRequest, "Choose a user and a valid role.", "")
+		return
+	}
+	err := h.users.SetUserAdmin(r.Context(), username, role == "admin")
+	switch {
+	case errors.Is(err, auth.ErrUserNotFound):
+		h.dashboard(w, r, session, http.StatusNotFound, "User not found.", "")
+	case errors.Is(err, store.ErrLastAdmin):
+		h.dashboard(w, r, session, http.StatusConflict, "The last administrator cannot be changed to a listener.", "")
+	case err != nil:
+		h.internalError(w, "change user role", err)
+	default:
+		if role == "listener" {
+			h.deleteUserSessions(username)
+			if username == session.username {
+				h.clearCookie(w, r)
+				http.Redirect(w, r, "/admin/login?notice=demoted", http.StatusSeeOther)
+				return
+			}
+		}
+		http.Redirect(w, r, "/admin/?notice=role", http.StatusSeeOther)
+	}
+}
+
 func (h *AdminHandler) startScan(w http.ResponseWriter, r *http.Request, session adminSession) {
 	if h.scanner == nil {
 		h.dashboard(w, r, session, http.StatusBadRequest, "Library folder is not configured.", "")
@@ -361,6 +393,8 @@ func notice(value string) string {
 		return "Password changed."
 	case "removed":
 		return "User removed."
+	case "role":
+		return "User role updated."
 	case "scan":
 		return "Library scan started."
 	default:

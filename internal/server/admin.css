@@ -118,7 +118,7 @@ h1, h2, h3, p { margin-top: 0; }
 .section-description { margin: 7px 0 0; color: #788780; font-size: 13px; line-height: 1.5; }
 .count-badge, .role-badge { border-radius: 99px; font-size: 11px; font-weight: 700; white-space: nowrap; }
 .count-badge { padding: 7px 11px; color: #537465; background: #e7eee6; }
-.users-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+.users-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(250px, 1fr); gap: 16px; align-items: start; }
 .card {
   min-width: 0;
   padding: 25px;
@@ -141,9 +141,15 @@ h1, h2, h3, p { margin-top: 0; }
   font-size: 21px;
   line-height: 1;
 }
-.card-icon-key { color: #a9744d; background: #faf2e9; font-size: 16px; font-weight: 700; }
 .user-list { margin: 0; padding: 0; list-style: none; }
-.user-row { display: flex; align-items: center; gap: 10px; padding: 13px 0; border-top: 1px solid #f0f2ed; }
+.user-item { border-top: 1px solid #f0f2ed; }
+.user-row { display: flex; align-items: center; gap: 10px; padding: 13px 0; cursor: pointer; list-style: none; }
+.user-row::-webkit-details-marker { display: none; }
+.user-row:focus-visible { outline: 3px solid #e3a978; outline-offset: 3px; }
+.user-expand { color: #537465; font-size: 20px; }
+.user-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 24px; padding: 12px 0 20px; }
+.user-actions form { align-content: start; }
+.user-remove { padding: 14px; border-radius: 9px; background: #fff8f5; }
 .user-avatar, .scan-icon { display: grid; flex: 0 0 37px; place-items: center; height: 37px; border-radius: 50%; color: #497963; background: #edf4ed; }
 .user-avatar svg { width: 19px; height: 19px; }
 .user-name { min-width: 0; flex: 1; color: #344b40; font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
@@ -236,8 +242,7 @@ h1, h2, h3, p { margin-top: 0; }
 .login-form-wrap .notice { margin-top: 22px; }
 
 @media (max-width: 1100px) {
-  .users-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .user-list-card { grid-column: 1 / -1; }
+  .users-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 700px) {
   .app-shell { display: block; }

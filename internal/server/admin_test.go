@@ -329,6 +329,100 @@ func TestAdminChangingOwnPasswordLogsOut(t *testing.T) {
 	}
 }
 
+func TestAdminUserRoleManagement(t *testing.T) {
+	handler, db, _ := newAdminTestHandler(t)
+	ctx := context.Background()
+	cookie, token := adminLogin(t, handler, "admin")
+	page := adminRequest(handler, http.MethodGet, "/admin/", cookie, nil)
+	body := page.Body.String()
+	if !strings.Contains(body, `<details>`) ||
+		strings.Count(body, `action="/admin/users/role"`) != 2 ||
+		strings.Count(body, `action="/admin/users/password"`) != 2 ||
+		strings.Count(body, `action="/admin/users/remove"`) != 2 ||
+		!strings.Contains(body, `name="username" value="listener"`) {
+		t.Fatalf("user controls not integrated into the list: %s", body)
+	}
+	assertFormsHaveCSRF(t, page)
+	promote := url.Values{"csrf": {token}, "username": {"listener"}, "role": {"admin"}}
+	if response := adminRequest(handler, http.MethodPost, "/admin/users/role", nil, promote); response.Code != http.StatusForbidden {
+		t.Fatalf("anonymous role change: %d", response.Code)
+	}
+	if response := adminRequest(handler, http.MethodPost, "/admin/users/role", cookie, url.Values{
+		"csrf": {"bad"}, "username": {"listener"}, "role": {"admin"},
+	}); response.Code != http.StatusForbidden {
+		t.Fatalf("role change without CSRF: %d", response.Code)
+	}
+	listener, err := db.FindUser(ctx, "listener")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listenerID, listenerSession, err := handler.newSession("listener", sha256.Sum256(listener.EncryptedPassword))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response := adminRequest(handler, http.MethodPost, "/admin/users/role",
+		&http.Cookie{Name: adminCookieName, Value: listenerID}, url.Values{
+			"csrf": {listenerSession.csrf}, "username": {"listener"}, "role": {"admin"},
+		}); response.Code != http.StatusForbidden {
+		t.Fatalf("listener role change: %d", response.Code)
+	}
+	if response := adminRequest(handler, http.MethodGet, "/admin/users/role", cookie, nil); response.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET role change: %d", response.Code)
+	}
+	for _, invalid := range []struct {
+		username string
+		role     string
+		want     int
+	}{
+		{"listener", "unexpected", http.StatusBadRequest},
+		{"missing", "admin", http.StatusNotFound},
+		{"admin", "listener", http.StatusConflict},
+	} {
+		response := adminRequest(handler, http.MethodPost, "/admin/users/role", cookie, url.Values{
+			"csrf": {token}, "username": {invalid.username}, "role": {invalid.role},
+		})
+		if response.Code != invalid.want {
+			t.Fatalf("role %q for %q: HTTP %d", invalid.role, invalid.username, response.Code)
+		}
+	}
+	if response := adminRequest(handler, http.MethodPost, "/admin/users/role", cookie, promote); response.Code != http.StatusSeeOther {
+		t.Fatalf("promote: %d: %s", response.Code, response.Body.String())
+	}
+	user, err := db.FindUser(ctx, "listener")
+	if err != nil || !user.Admin {
+		t.Fatalf("promotion not persisted: %+v, %v", user, err)
+	}
+	otherCookie, _ := adminLogin(t, handler, "listener")
+	if response := adminRequest(handler, http.MethodPost, "/admin/users/role", cookie, url.Values{
+		"csrf": {token}, "username": {"listener"}, "role": {"listener"},
+	}); response.Code != http.StatusSeeOther {
+		t.Fatalf("demote: %d", response.Code)
+	}
+	if response := adminRequest(handler, http.MethodPost, "/admin/users/role", cookie, promote); response.Code != http.StatusSeeOther {
+		t.Fatalf("promote again: %d", response.Code)
+	}
+	if response := adminRequest(handler, http.MethodGet, "/admin/", otherCookie, nil); response.Code != http.StatusSeeOther {
+		t.Fatalf("old session survived demotion and re-promotion: %d", response.Code)
+	}
+}
+
+func TestAdminDemotingOwnAccountLogsOut(t *testing.T) {
+	handler, _, manager := newAdminTestHandler(t)
+	if err := manager.Create(context.Background(), "other-admin", "test-password", true); err != nil {
+		t.Fatal(err)
+	}
+	cookie, token := adminLogin(t, handler, "admin")
+	response := adminRequest(handler, http.MethodPost, "/admin/users/role", cookie, url.Values{
+		"csrf": {token}, "username": {"admin"}, "role": {"listener"},
+	})
+	if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/admin/login?notice=demoted" {
+		t.Fatalf("demote own account: HTTP %d, location %q", response.Code, response.Header().Get("Location"))
+	}
+	if page := adminRequest(handler, http.MethodGet, "/admin/", cookie, nil); page.Code != http.StatusSeeOther {
+		t.Fatalf("old session still works: HTTP %d", page.Code)
+	}
+}
+
 func TestAdminRemoveUser(t *testing.T) {
 	handler, db, manager := newAdminTestHandler(t)
 	ctx := context.Background()

@@ -10,7 +10,7 @@ client, such as Ultrasonic.
 - Stream original audio or transcode to MP3 or Opus with FFmpeg.
 - Show chapter durations after scanning with `ffprobe` from FFmpeg 6 or newer.
 - Download individual chapters, view cover art, and save per-user bookmarks.
-- Add and remove users, change passwords, and start scans from an
+- Add and remove users, change passwords and roles, and start scans from an
   administrator page.
 - Search Open Library for book covers and select or restore artwork from the
   administrator page.
