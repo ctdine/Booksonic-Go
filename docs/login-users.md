@@ -76,6 +76,25 @@ or its parent folder (for example, `cover.jpg`); a generic image is returned
 when no artwork is available. Plain-password login sends the password over
 the connection, so network access must use HTTPS through the reverse proxy.
 
+## Manage book covers
+
+After scanning, open **Book covers** in the administrator panel to browse or
+filter for books without artwork. Open a book, edit its title and optional
+author, and explicitly search Open Library. Search terms are sent to Open
+Library; result previews connect your browser to its cover service. Saving
+some covers also downloads the image from Internet Archive. Results
+link to Open Library, whose cover-use guidelines and applicable rights should
+be considered before publicly displaying artwork.
+
+Selecting a result stores a copy in the SQLite database under
+`BOOKSONIC_DATA_DIR`; include the database in backups. The selection overrides
+folder artwork for the book and its chapters without writing to the library.
+**Restore original artwork** removes the selection and falls back to existing
+folder art, or the generic image if there is none. Selections survive scans,
+server restarts, and a book temporarily disappearing from the scan. Moving
+or renaming a book folder or changing the configured library root changes its
+identity, so its previous selection will no longer be applied automatically.
+
 ## Audio transcoding
 
 Install FFmpeg with the `libmp3lame` and `libopus` encoders and make `ffmpeg`

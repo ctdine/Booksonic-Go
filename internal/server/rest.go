@@ -527,7 +527,7 @@ func (h *RESTHandler) getCoverArt(w http.ResponseWriter, r *http.Request) {
 		h.writeFallbackCover(w)
 		return
 	}
-	file, contentType, err := h.scanner.OpenCoverArt(r.Context(), id)
+	file, err := h.scanner.CoverArt(r.Context(), id)
 	if errors.Is(err, library.ErrItemNotFound) || errors.Is(err, library.ErrCoverArtNotFound) {
 		h.writeFallbackCover(w)
 		return
@@ -542,14 +542,9 @@ func (h *RESTHandler) getCoverArt(w http.ResponseWriter, r *http.Request) {
 			h.logger.Printf("close requested cover art: %v", err)
 		}
 	}()
-	info, err := file.Stat()
-	if err != nil {
-		h.logger.Printf("inspect requested cover art: %v", err)
-		http.Error(w, "cover art unavailable", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", contentType)
-	http.ServeContent(w, r, info.Name(), info.ModTime(), file)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", file.ContentType)
+	http.ServeContent(w, r, file.Name, file.ModifiedAt, file)
 }
 
 func (h *RESTHandler) serveAudio(w http.ResponseWriter, r *http.Request, format string, download bool, username string) {

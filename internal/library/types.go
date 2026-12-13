@@ -35,6 +35,11 @@ type Statistics struct {
 	AudioFiles  int
 }
 
+type SelectedCover struct {
+	Data        []byte
+	ContentType string
+}
+
 type Repository interface {
 	SaveScan(ctx context.Context, root string, items []Item) (int64, error)
 	LibraryStatistics(ctx context.Context, root string) (Statistics, error)
@@ -44,4 +49,9 @@ type Repository interface {
 	SearchArtists(ctx context.Context, rootID int64, query string, offset, limit int) ([]Item, error)
 	SearchAlbums(ctx context.Context, rootID int64, query string, offset, limit int) ([]Item, error)
 	SearchSongs(ctx context.Context, rootID int64, query string, offset, limit int) ([]Item, error)
+	Books(ctx context.Context, root, query string, afterID int64, limit int) ([]Item, error)
+	HasSelectedCover(ctx context.Context, root, path string) (bool, error)
+	SelectedCover(ctx context.Context, root, path string) (SelectedCover, error)
+	SaveSelectedCover(ctx context.Context, root, path string, cover SelectedCover) error
+	DeleteSelectedCover(ctx context.Context, root, path string) error
 }

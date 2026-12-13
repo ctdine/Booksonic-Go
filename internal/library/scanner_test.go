@@ -75,6 +75,20 @@ func (*memoryRepository) SearchSongs(context.Context, int64, string, int, int) (
 	return nil, nil
 }
 
+func (*memoryRepository) Books(context.Context, string, string, int64, int) ([]Item, error) {
+	return nil, nil
+}
+func (*memoryRepository) HasSelectedCover(context.Context, string, string) (bool, error) {
+	return false, nil
+}
+func (*memoryRepository) SelectedCover(context.Context, string, string) (SelectedCover, error) {
+	return SelectedCover{}, ErrCoverArtNotFound
+}
+func (*memoryRepository) SaveSelectedCover(context.Context, string, string, SelectedCover) error {
+	return nil
+}
+func (*memoryRepository) DeleteSelectedCover(context.Context, string, string) error { return nil }
+
 func TestRelativePathRejectsOutsideLibrary(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "library")
 	if err := os.Mkdir(root, 0700); err != nil {

@@ -1,6 +1,7 @@
 package library
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 )
 
@@ -198,7 +200,130 @@ func (s *Scanner) SearchSongs(ctx context.Context, rootID int64, query string, o
 	return s.repository.SearchSongs(ctx, rootID, query, offset, limit)
 }
 
+func (s *Scanner) Books(ctx context.Context, query string, afterID int64, limit int) ([]Item, error) {
+	return s.repository.Books(ctx, s.root, query, afterID, limit)
+}
+
+func (s *Scanner) Book(ctx context.Context, id int64) (Item, error) {
+	item, err := s.repository.ItemByID(ctx, id)
+	if err != nil {
+		return Item{}, err
+	}
+	if item.Library != s.root || !item.IsDir || !item.IsAlbum {
+		return Item{}, ErrItemNotFound
+	}
+	if _, err := s.relativePath(item.Path, true); err != nil {
+		return Item{}, fmt.Errorf("validate book path: %w", err)
+	}
+	return item, nil
+}
+
+func (s *Scanner) coverPath(item Item) (string, error) {
+	if item.Library != s.root {
+		return "", ErrItemNotFound
+	}
+	path := item.Path
+	if !item.IsDir {
+		path = item.ParentPath
+	}
+	relative, err := s.relativePath(path, true)
+	if err != nil {
+		return "", fmt.Errorf("validate selected cover path: %w", err)
+	}
+	return filepath.ToSlash(relative), nil
+}
+
+func (s *Scanner) BookSelectedCover(ctx context.Context, id int64) (bool, error) {
+	item, err := s.Book(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	path, err := s.coverPath(item)
+	if err != nil {
+		return false, err
+	}
+	return s.repository.HasSelectedCover(ctx, s.root, path)
+}
+
+func (s *Scanner) SaveBookCover(ctx context.Context, id int64, cover SelectedCover) error {
+	item, err := s.Book(ctx, id)
+	if err != nil {
+		return err
+	}
+	relative, err := s.relativePath(item.Path, true)
+	if err != nil {
+		return err
+	}
+	return s.repository.SaveSelectedCover(ctx, s.root, filepath.ToSlash(relative), cover)
+}
+
+func (s *Scanner) DeleteBookCover(ctx context.Context, id int64) error {
+	item, err := s.Book(ctx, id)
+	if err != nil {
+		return err
+	}
+	relative, err := s.relativePath(item.Path, true)
+	if err != nil {
+		return err
+	}
+	return s.repository.DeleteSelectedCover(ctx, s.root, filepath.ToSlash(relative))
+}
+
+type CoverArt struct {
+	io.ReadSeekCloser
+	Name        string
+	ContentType string
+	ModifiedAt  time.Time
+}
+
+type memoryCover struct{ *bytes.Reader }
+
+func (memoryCover) Close() error { return nil }
+
+func (s *Scanner) CoverArt(ctx context.Context, id int64) (CoverArt, error) {
+	item, err := s.repository.ItemByID(ctx, id)
+	if err != nil {
+		return CoverArt{}, err
+	}
+	path, err := s.coverPath(item)
+	if err != nil {
+		return CoverArt{}, err
+	}
+	selected, err := s.repository.SelectedCover(ctx, s.root, path)
+	if err == nil {
+		// Avoid reusing a folder image's Last-Modified validator for a new selection.
+		return CoverArt{
+			ReadSeekCloser: memoryCover{bytes.NewReader(selected.Data)},
+			Name:           "cover", ContentType: selected.ContentType,
+		}, nil
+	}
+	if !errors.Is(err, ErrCoverArtNotFound) {
+		return CoverArt{}, err
+	}
+	file, contentType, err := s.OpenCoverArt(ctx, id)
+	if err != nil {
+		return CoverArt{}, err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return CoverArt{}, errors.Join(fmt.Errorf("inspect cover art: %w", err), file.Close())
+	}
+	return CoverArt{ReadSeekCloser: file, Name: info.Name(), ContentType: contentType, ModifiedAt: info.ModTime()}, nil
+}
+
 func (s *Scanner) HasCoverArt(ctx context.Context, id int64) (bool, error) {
+	item, err := s.repository.ItemByID(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	path, err := s.coverPath(item)
+	if err != nil {
+		return false, err
+	}
+	selected, err := s.repository.HasSelectedCover(ctx, s.root, path)
+	if err != nil || selected {
+		return selected, err
+	}
 	file, _, err := s.OpenCoverArt(ctx, id)
 	if errors.Is(err, ErrCoverArtNotFound) {
 		return false, nil

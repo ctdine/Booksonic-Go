@@ -11,8 +11,10 @@ client, such as Ultrasonic.
 - Download individual chapters, view cover art, and save per-user bookmarks.
 - Add and remove users, change passwords, and start scans from an
   administrator page.
-- Store accounts, bookmarks, and library metadata in SQLite; audio files stay
-  in your library.
+- Search Open Library for book covers and select or restore artwork from the
+  administrator page.
+- Store accounts, bookmarks, library metadata, and selected covers in SQLite;
+  audio files and original artwork stay in your library.
 
 Booksonic Go implements a subset of the Subsonic API. It does not provide a
 full web listening interface or whole-folder ZIP downloads.
@@ -96,8 +98,10 @@ Additional settings for stream limits, transcoding, and request headers are
 described in the [deployment guide](DEPLOY.md).
 
 The library scanner ignores hidden entries and symbolic links. Cover art is
-read from a book folder or its parent. See the [user and library guide](docs/login-users.md)
-for account management, supported transcoding options, and scan details.
+read from a book folder or its parent unless an administrator selects an
+override. Searching sends the entered title and author to Open Library. See
+the [user and library guide](docs/login-users.md) for cover storage and
+privacy, account management, transcoding options, and scan details.
 
 ## Remote access and security
 

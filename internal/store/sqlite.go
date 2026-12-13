@@ -85,6 +85,13 @@ func OpenSQLite(ctx context.Context, path string) (*SQLite, error) {
 		return nil, fmt.Errorf("create library tables: %w", err)
 	}
 	if _, err := db.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS selected_covers (
+			library_root TEXT NOT NULL,
+			book_path TEXT NOT NULL,
+			image BLOB NOT NULL,
+			content_type TEXT NOT NULL,
+			PRIMARY KEY (library_root, book_path)
+		);
 		CREATE TABLE IF NOT EXISTS bookmarks (
 			username TEXT NOT NULL,
 			library_item_id INTEGER NOT NULL,

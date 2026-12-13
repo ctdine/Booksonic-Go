@@ -55,6 +55,7 @@ type AdminHandler struct {
 	manager       *users.Manager
 	users         adminUserStore
 	scanner       *library.Scanner
+	covers        coverProvider
 	logger        *log.Logger
 	mu            sync.Mutex
 	sessions      map[string]adminSession
@@ -69,6 +70,17 @@ type adminPage struct {
 	Statistics library.Statistics
 	Error      string
 	Notice     string
+	Books      []coverBook
+	Book       library.Item
+	HasArt     bool
+	Selected   bool
+	Query      string
+	Missing    bool
+	Next       string
+	Title      string
+	Author     string
+	Results    []coverResult
+	Searched   bool
 }
 
 func NewAdminHandler(authenticator *auth.Authenticator, manager *users.Manager, userStore adminUserStore, scanner *library.Scanner, logger *log.Logger) (*AdminHandler, error) {
@@ -80,12 +92,13 @@ func NewAdminHandler(authenticator *auth.Authenticator, manager *users.Manager, 
 	}
 	return &AdminHandler{
 		authenticator: authenticator, manager: manager, users: userStore,
-		scanner: scanner, logger: logger, sessions: make(map[string]adminSession),
+		scanner: scanner, covers: newOpenLibrary(), logger: logger, sessions: make(map[string]adminSession),
 	}, nil
 }
 
 func (h *AdminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self' https://covers.openlibrary.org; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 
@@ -168,8 +181,21 @@ func (h *AdminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.removeUser(w, r, session)
 	case r.Method == http.MethodPost && r.URL.Path == "/admin/scan":
 		h.startScan(w, r, session)
+	case r.Method == http.MethodGet && r.URL.Path == "/admin/covers":
+		h.coverList(w, r, session)
+	case r.Method == http.MethodGet && r.URL.Path == "/admin/covers/book":
+		h.coverBookPage(w, r, session)
+	case r.Method == http.MethodGet && r.URL.Path == "/admin/covers/image":
+		h.coverImage(w, r)
+	case r.Method == http.MethodPost && r.URL.Path == "/admin/covers/search":
+		h.coverSearch(w, r, session)
+	case r.Method == http.MethodPost && r.URL.Path == "/admin/covers/select":
+		h.coverSelect(w, r)
+	case r.Method == http.MethodPost && r.URL.Path == "/admin/covers/remove":
+		h.coverRemove(w, r)
 	case r.URL.Path == "/admin/logout" || r.URL.Path == "/admin/users/add" ||
-		r.URL.Path == "/admin/users/password" || r.URL.Path == "/admin/users/remove" || r.URL.Path == "/admin/scan":
+		r.URL.Path == "/admin/users/password" || r.URL.Path == "/admin/users/remove" || r.URL.Path == "/admin/scan" ||
+		r.URL.Path == "/admin/covers/search" || r.URL.Path == "/admin/covers/select" || r.URL.Path == "/admin/covers/remove":
 		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	default:
