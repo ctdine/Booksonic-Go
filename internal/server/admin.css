@@ -176,6 +176,11 @@ h1, h2, h3, p { margin-top: 0; }
 .notice { margin: 0 0 24px; padding: 13px 15px; border: 1px solid; border-radius: 9px; font-size: 13px; line-height: 1.5; }
 .notice-error { border-color: #edd4ca; color: #873e30; background: #fff4f0; }
 .notice-success { border-color: #d0e6cf; color: #326644; background: #f0f8ed; }
+.stats-caption { margin: 0 0 10px; color: #788780; font-size: 12px; }
+.stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 16px; margin-bottom: 16px; }
+.stat-card { display: grid; gap: 5px; padding: 18px 22px; }
+.stat-card strong { color: #203d34; font-size: 26px; }
+.stat-card span { color: #788780; font-size: 12px; }
 .scan-card { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 20px; }
 .scan-details { display: flex; align-items: flex-start; gap: 15px; }
 .scan-icon { flex-basis: 46px; height: 46px; border-radius: 12px; }

@@ -16,6 +16,24 @@ const libraryItemColumns = `
 	is_album, artist, album, track, size, modified_ns
 `
 
+func (s *SQLite) LibraryStatistics(ctx context.Context, root string) (library.Statistics, error) {
+	var stats library.Statistics
+	var scanned int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT
+			COUNT(CASE WHEN is_root = 1 THEN 1 END),
+			COUNT(CASE WHEN is_dir = 1 AND is_root = 0 AND parent_path = ? THEN 1 END),
+			COUNT(CASE WHEN is_album = 1 THEN 1 END),
+			COUNT(CASE WHEN is_dir = 0 THEN 1 END)
+		FROM library_items WHERE library_root = ?
+	`, root, root).Scan(&scanned, &stats.Authors, &stats.BookFolders, &stats.AudioFiles)
+	if err != nil {
+		return library.Statistics{}, fmt.Errorf("read library statistics: %w", err)
+	}
+	stats.Scanned = scanned > 0
+	return stats, nil
+}
+
 func (s *SQLite) SaveScan(ctx context.Context, root string, items []library.Item) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

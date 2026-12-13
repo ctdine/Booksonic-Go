@@ -54,7 +54,9 @@ Start the server with `go run ./cmd/booksonic serve`. Open
 administrator account. The page lists, adds, and removes users, changes
 passwords, and starts and displays the status of library scans. Removing a
 user also deletes their bookmarks; the last administrator cannot be removed.
-Refresh the page to update the scan status. Changing your own password or
+The page shows author folders, book folders, and audio files from the last
+completed scan, including after a server restart. Refresh it to update scan
+progress. Changing your own password or
 removing your own account signs you out, and
 restarting the server ends all web sessions. The library folder is still
 configured through `BOOKSONIC_LIBRARY_DIR`.

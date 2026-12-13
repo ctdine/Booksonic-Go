@@ -29,6 +29,28 @@ func (r *memoryRepository) SaveScan(_ context.Context, _ string, items []Item) (
 	return 1, nil
 }
 
+func (r *memoryRepository) LibraryStatistics(_ context.Context, root string) (Statistics, error) {
+	var stats Statistics
+	for _, item := range r.items {
+		if item.Library != root {
+			continue
+		}
+		if item.IsRoot {
+			stats.Scanned = true
+		}
+		if item.IsDir && !item.IsRoot && item.ParentPath == root {
+			stats.Authors++
+		}
+		if item.IsAlbum {
+			stats.BookFolders++
+		}
+		if !item.IsDir {
+			stats.AudioFiles++
+		}
+	}
+	return stats, nil
+}
+
 func (*memoryRepository) Libraries(context.Context) ([]Item, error) { return nil, nil }
 func (r *memoryRepository) ItemByID(_ context.Context, id int64) (Item, error) {
 	for _, item := range r.items {

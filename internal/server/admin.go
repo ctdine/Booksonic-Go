@@ -66,6 +66,7 @@ type adminPage struct {
 	Users      []auth.User
 	Configured bool
 	Scan       library.Status
+	Statistics library.Statistics
 	Error      string
 	Notice     string
 }
@@ -241,6 +242,11 @@ func (h *AdminHandler) dashboard(w http.ResponseWriter, r *http.Request, session
 	if h.scanner != nil {
 		page.Configured = true
 		page.Scan = h.scanner.Status()
+		page.Statistics, err = h.scanner.Statistics(r.Context())
+		if err != nil {
+			h.internalError(w, "read library statistics", err)
+			return
+		}
 	}
 	h.render(w, "dashboard", status, page)
 }

@@ -137,12 +137,20 @@
 
     <section id="library" class="section">
       <div class="section-heading"><div><p class="eyebrow">YOUR COLLECTION</p><h2>Library scan</h2><p class="section-description">Keep your audiobook collection in sync.</p></div></div>
+      {{if .Configured}}{{if .Statistics.Scanned}}
+      <p class="stats-caption">Library statistics from the last completed scan</p>
+      <div class="stats-grid">
+        <div class="card stat-card"><strong>{{.Statistics.Authors}}</strong><span>Author folders</span></div>
+        <div class="card stat-card"><strong>{{.Statistics.BookFolders}}</strong><span>Book folders</span></div>
+        <div class="card stat-card"><strong>{{.Statistics.AudioFiles}}</strong><span>Audio files</span></div>
+      </div>
+      {{end}}{{end}}
       <div class="card scan-card">
         {{if .Configured}}
           <div class="scan-details">
             <span class="scan-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 5.5h16v13H4z"></path><path d="M8 5.5v13M12 9h5M12 12h5M12 15h3"></path></svg></span>
             <div>
-              {{if .Scan.Scanning}}<h3>Scan in progress</h3><p>Scan in progress. Items found: {{.Scan.Count}}.</p>{{else}}<h3>Ready to scan</h3><p>Scan not running. Items found: {{.Scan.Count}}.</p>{{end}}
+              {{if .Scan.Scanning}}<h3>Scan in progress</h3><p>Items found so far: {{.Scan.Count}}.</p>{{else}}<h3>Ready to scan</h3>{{if and .Scan.Count (not .Scan.Error)}}<p>Items found: {{.Scan.Count}} in the last scan (including folders).</p>{{else if not .Statistics.Scanned}}<p>No completed scan for this library yet. Start a scan to see statistics.</p>{{end}}{{end}}
               <p class="scan-hint">Refresh this page to update the scan status.</p>
             </div>
           </div>

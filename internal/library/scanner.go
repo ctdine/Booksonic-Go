@@ -111,6 +111,10 @@ func (s *Scanner) Status() Status {
 	return s.status
 }
 
+func (s *Scanner) Statistics(ctx context.Context) (Statistics, error) {
+	return s.repository.LibraryStatistics(ctx, s.root)
+}
+
 func (s *Scanner) Libraries(ctx context.Context) ([]Item, error) {
 	return s.repository.Libraries(ctx)
 }

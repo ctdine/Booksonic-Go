@@ -228,6 +228,51 @@ func TestLibraryScanPersistenceAndReplacement(t *testing.T) {
 	}
 }
 
+func TestLibraryStatisticsTrackCompletedScans(t *testing.T) {
+	ctx := context.Background()
+	db, err := OpenSQLite(ctx, filepath.Join(t.TempDir(), "booksonic.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	root := filepath.Join(t.TempDir(), "library")
+	other := filepath.Join(t.TempDir(), "other")
+	author := filepath.Join(root, "author")
+	book := filepath.Join(author, "book")
+	items := []library.Item{
+		{Path: root, IsRoot: true, IsDir: true},
+		{Path: author, ParentPath: root, IsDir: true},
+		{Path: book, ParentPath: author, IsDir: true, IsAlbum: true},
+		{Path: filepath.Join(book, "one.mp3"), ParentPath: book},
+		{Path: filepath.Join(book, "two.mp3"), ParentPath: book},
+	}
+	stats, err := db.LibraryStatistics(ctx, root)
+	if err != nil || stats != (library.Statistics{}) {
+		t.Fatalf("unscanned library: %+v, %v", stats, err)
+	}
+	if _, err := db.SaveScan(ctx, root, items); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SaveScan(ctx, other, []library.Item{
+		{Path: other, IsRoot: true, IsDir: true},
+		{Path: filepath.Join(other, "unrelated.mp3"), ParentPath: other},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stats, err = db.LibraryStatistics(ctx, root)
+	want := library.Statistics{Scanned: true, Authors: 1, BookFolders: 1, AudioFiles: 2}
+	if err != nil || stats != want {
+		t.Fatalf("scanned library: got %+v, %v; want %+v", stats, err, want)
+	}
+	if _, err := db.SaveScan(ctx, root, items[:1]); err != nil {
+		t.Fatal(err)
+	}
+	stats, err = db.LibraryStatistics(ctx, root)
+	if err != nil || stats != (library.Statistics{Scanned: true}) {
+		t.Fatalf("empty rescanned library: %+v, %v", stats, err)
+	}
+}
+
 func TestBookmarkPersistenceIsPerUser(t *testing.T) {
 	ctx := context.Background()
 	database, err := OpenSQLite(ctx, filepath.Join(t.TempDir(), "booksonic.db"))

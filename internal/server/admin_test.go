@@ -271,6 +271,49 @@ func TestAdminSessionInvalidAfterPasswordChange(t *testing.T) {
 	}
 }
 
+func TestAdminStatisticsSurviveScannerRestart(t *testing.T) {
+	handler, db, _ := newAdminTestHandler(t)
+	cookie, _ := adminLogin(t, handler, "admin")
+	page := adminRequest(handler, http.MethodGet, "/admin/", cookie, nil)
+	if !strings.Contains(page.Body.String(), "No completed scan for this library yet") {
+		t.Fatal("unscanned library has no guidance")
+	}
+	if err := handler.scanner.Scan(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	roots, err := db.Libraries(context.Background())
+	if err != nil || len(roots) != 1 {
+		t.Fatalf("library roots: %v, %v", roots, err)
+	}
+	scanner, err := library.NewScanner(roots[0].Path, db, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := scanner.Close(); err != nil {
+			t.Errorf("close restarted scanner: %v", err)
+		}
+	})
+	handler.scanner = scanner
+	page = adminRequest(handler, http.MethodGet, "/admin/", cookie, nil)
+	if page.Code != http.StatusOK {
+		t.Fatalf("dashboard after restart: HTTP %d", page.Code)
+	}
+	body := page.Body.String()
+	for _, expected := range []string{
+		"<strong>0</strong><span>Author folders</span>",
+		"<strong>0</strong><span>Book folders</span>",
+		"<strong>1</strong><span>Audio files</span>",
+	} {
+		if !strings.Contains(body, expected) {
+			t.Errorf("dashboard missing %q", expected)
+		}
+	}
+	if strings.Contains(body, "Items found: 0") || strings.Contains(body, "No completed scan") {
+		t.Fatal("dashboard incorrectly reports an unscanned library after restart")
+	}
+}
+
 func TestAdminChangingOwnPasswordLogsOut(t *testing.T) {
 	handler, _, _ := newAdminTestHandler(t)
 	cookie, token := adminLogin(t, handler, "admin")

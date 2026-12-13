@@ -28,8 +28,16 @@ type Item struct {
 	ModifiedAt time.Time
 }
 
+type Statistics struct {
+	Scanned     bool
+	Authors     int
+	BookFolders int
+	AudioFiles  int
+}
+
 type Repository interface {
 	SaveScan(ctx context.Context, root string, items []Item) (int64, error)
+	LibraryStatistics(ctx context.Context, root string) (Statistics, error)
 	Libraries(ctx context.Context) ([]Item, error)
 	ItemByID(ctx context.Context, id int64) (Item, error)
 	Children(ctx context.Context, parentID int64) ([]Item, error)
