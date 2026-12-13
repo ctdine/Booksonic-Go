@@ -22,9 +22,8 @@ printf '\n'
 export BOOKSONIC_PASSWORD
 ```
 
-Then run `make apitest`. The missing-file test currently fails because the Go
-server does not implement `getSong`. To run the supported API checks and
-FFmpeg-dependent media tests, use `make apitest-new`.
+Then run `make apitest`. To run the focused API checks and FFmpeg-dependent
+media tests, use `make apitest-new`.
 The tests do not save the password in the repository. Use HTTPS for a server
 outside your own machine: the plain-password compatibility test sends the
 password to the server.

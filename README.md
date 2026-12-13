@@ -122,9 +122,8 @@ go build ./cmd/booksonic
 
 For live API tests, start a server with the included test library and dedicated
 test accounts; see the [API test guide](apitests/README.md).
-`make apitest-new` runs the supported API and media checks. `make apitest`
-runs the full API suite, but its missing-file test currently fails because
-`getSong` is not implemented.
+`make apitest-new` runs the focused API and media checks. `make apitest`
+runs the full API suite.
 
 ## More information
 

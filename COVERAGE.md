@@ -10,7 +10,7 @@ external application's user interface or deployment.
 | Browse existing author/book folders | `TestLibraryAndSearch` and `fixture` use folder-based API methods. |
 | Read a library from an SMB share | **Not tested:** no mounted SMB-backed test library is available. |
 | Scan and search the library | `TestLibraryAndSearch`. |
-| Missing-file response | `TestMissingFile` currently fails because `getSong` is not implemented. |
+| Missing-file response | `getSong` returns a Subsonic error for a missing chapter. |
 | Play and resume | `TestMedia` tests streaming and seeking; `TestBookmark` tests saved positions. |
 | Display cover art | `TestMedia` checks a downloadable, decodable image. |
 | Download for offline listening | `make apitest-new` runs `TestMedia`, which checks downloaded chapter bytes match the raw stream, and Go tests for ranges and unsafe paths. Whole-folder downloads are not supported. |
