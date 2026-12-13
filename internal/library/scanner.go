@@ -10,6 +10,7 @@ import (
 	"mime"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -319,6 +320,10 @@ func (s *Scanner) scan(ctx context.Context) error {
 	if !rootInfo.IsDir() {
 		return errors.New("library root is not a directory")
 	}
+	ffprobe, probeErr := exec.LookPath("ffprobe")
+	if probeErr != nil {
+		s.logger.Printf("audio durations unavailable: ffprobe is not installed or not on PATH")
+	}
 
 	rootName := filepath.Base(s.root)
 	if rootName == string(filepath.Separator) || rootName == "." {
@@ -403,6 +408,29 @@ func (s *Scanner) scan(ctx context.Context) error {
 		item.Artist = metadata.Artist
 		item.Album = metadata.Album
 		item.Track = metadata.Track
+		if probeErr == nil {
+			relative, err := s.relativePath(resolved, false)
+			if err != nil {
+				return fmt.Errorf("validate audio duration path: %w", err)
+			}
+			file, err := s.rootFS.Open(relative)
+			if err != nil {
+				return fmt.Errorf("open audio for duration: %w", err)
+			}
+			duration, durationErr := probeDuration(ctx, ffprobe, file)
+			closeErr := file.Close()
+			if closeErr != nil {
+				return fmt.Errorf("close audio after duration probe: %w", closeErr)
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if durationErr != nil {
+				s.logger.Printf("read audio duration for %q: %v", filepath.ToSlash(relative), durationErr)
+			} else {
+				item.Duration = &duration
+			}
+		}
 		items = append(items, item)
 		if item.ParentPath != s.root {
 			if parentIndex, ok := directories[item.ParentPath]; ok {

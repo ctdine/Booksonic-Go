@@ -24,6 +24,7 @@ type Item struct {
 	Artist     string
 	Album      string
 	Track      *int
+	Duration   *int
 	Size       int64
 	ModifiedAt time.Time
 }

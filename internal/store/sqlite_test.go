@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -11,6 +12,63 @@ import (
 	"github.com/ctdine/Booksonic-Go/internal/library"
 	"github.com/ctdine/Booksonic-Go/internal/users"
 )
+
+func TestDurationMigrationPreservesExistingLibrary(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "old.db")
+	old, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = old.Exec(`
+		CREATE TABLE library_items (
+			id INTEGER PRIMARY KEY AUTOINCREMENT, library_root TEXT NOT NULL, path TEXT NOT NULL,
+			parent_path TEXT, name TEXT NOT NULL, title TEXT NOT NULL, is_root INTEGER NOT NULL DEFAULT 0,
+			is_dir INTEGER NOT NULL, is_album INTEGER NOT NULL DEFAULT 0, artist TEXT, album TEXT,
+			track INTEGER, size INTEGER NOT NULL DEFAULT 0, modified_ns INTEGER NOT NULL DEFAULT 0,
+			generation INTEGER NOT NULL, UNIQUE (library_root, path)
+		);
+		INSERT INTO library_items (library_root, path, name, title, is_root, is_dir, generation)
+		VALUES ('/library', '/library', 'library', 'library', 1, 1, 1);
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := OpenSQLite(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	roots, err := db.Libraries(ctx)
+	if err != nil || len(roots) != 1 || roots[0].Duration != nil {
+		t.Fatalf("migrated roots = %+v, %v", roots, err)
+	}
+	duration := 123
+	item := library.Item{Library: "/library", Path: "/library/book.mp3", ParentPath: "/library",
+		Name: "book.mp3", Title: "book", Duration: &duration, Size: 42, ModifiedAt: time.Unix(100, 0)}
+	if _, err := db.SaveScan(ctx, "/library", []library.Item{roots[0], item}); err != nil {
+		t.Fatal(err)
+	}
+	item.Duration = nil
+	if _, err := db.SaveScan(ctx, "/library", []library.Item{roots[0], item}); err != nil {
+		t.Fatal(err)
+	}
+	chapters, err := db.Children(ctx, roots[0].ID)
+	if err != nil || len(chapters) != 1 || chapters[0].Duration == nil || *chapters[0].Duration != 123 {
+		t.Fatalf("unchanged duration not preserved: %+v, %v", chapters, err)
+	}
+	item.Size++
+	if _, err := db.SaveScan(ctx, "/library", []library.Item{roots[0], item}); err != nil {
+		t.Fatal(err)
+	}
+	chapters, err = db.Children(ctx, roots[0].ID)
+	if err != nil || len(chapters) != 1 || chapters[0].Duration != nil {
+		t.Fatalf("changed file retained stale duration: %+v, %v", chapters, err)
+	}
+}
 
 func TestSQLiteUserPersistenceAndManagement(t *testing.T) {
 	ctx := context.Background()

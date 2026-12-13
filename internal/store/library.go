@@ -13,7 +13,7 @@ import (
 
 const libraryItemColumns = `
 	id, library_root, path, parent_path, name, title, is_root, is_dir,
-	is_album, artist, album, track, size, modified_ns
+	is_album, artist, album, track, size, modified_ns, duration_seconds
 `
 
 func (s *SQLite) LibraryStatistics(ctx context.Context, root string) (library.Statistics, error) {
@@ -73,8 +73,8 @@ func (s *SQLite) SaveScan(ctx context.Context, root string, items []library.Item
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO library_items (
 				library_root, path, parent_path, name, title, is_root, is_dir,
-				is_album, artist, album, track, size, modified_ns, generation
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				is_album, artist, album, track, size, modified_ns, generation, duration_seconds
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(library_root, path) DO UPDATE SET
 				parent_path = excluded.parent_path,
 				name = excluded.name,
@@ -85,6 +85,12 @@ func (s *SQLite) SaveScan(ctx context.Context, root string, items []library.Item
 				artist = excluded.artist,
 				album = excluded.album,
 				track = excluded.track,
+				duration_seconds = CASE
+					WHEN excluded.duration_seconds IS NULL
+						AND library_items.size = excluded.size
+						AND library_items.modified_ns = excluded.modified_ns
+					THEN library_items.duration_seconds
+					ELSE excluded.duration_seconds END,
 				size = excluded.size,
 				modified_ns = excluded.modified_ns,
 				generation = excluded.generation
@@ -92,7 +98,7 @@ func (s *SQLite) SaveScan(ctx context.Context, root string, items []library.Item
 			root, item.Path, item.ParentPath, item.Name, item.Title,
 			boolInt(item.IsRoot), boolInt(item.IsDir), boolInt(item.IsAlbum),
 			nullableString(item.Artist), nullableString(item.Album), track,
-			item.Size, item.ModifiedAt.UnixNano(), generation,
+			item.Size, item.ModifiedAt.UnixNano(), generation, nullableTrack(item.Duration),
 		); err != nil {
 			return 0, fmt.Errorf("save scanned library item: %w", err)
 		}
@@ -320,11 +326,11 @@ func scanItem(row rowScanner) (library.Item, error) {
 	var item library.Item
 	var root, dir, album int
 	var parent, artist, albumName sql.NullString
-	var track sql.NullInt64
+	var track, duration sql.NullInt64
 	var modified int64
 	err := row.Scan(
 		&item.ID, &item.Library, &item.Path, &parent, &item.Name, &item.Title,
-		&root, &dir, &album, &artist, &albumName, &track, &item.Size, &modified,
+		&root, &dir, &album, &artist, &albumName, &track, &item.Size, &modified, &duration,
 	)
 	if err != nil {
 		return library.Item{}, err
@@ -338,6 +344,10 @@ func scanItem(row rowScanner) (library.Item, error) {
 	if track.Valid {
 		value := int(track.Int64)
 		item.Track = &value
+	}
+	if duration.Valid {
+		value := int(duration.Int64)
+		item.Duration = &value
 	}
 	item.ModifiedAt = time.Unix(0, modified)
 	return item, nil

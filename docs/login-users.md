@@ -71,10 +71,15 @@ The login endpoint supports Subsonic plain-password and token authentication
 in XML and JSON.
 The library scan reads supported audio files from the configured folder and
 saves the folder tree and audio tags in SQLite. It skips hidden entries and
-symbolic links. Book artwork is served from image files in the book's folder
-or its parent folder (for example, `cover.jpg`); a generic image is returned
-when no artwork is available. Plain-password login sends the password over
-the connection, so network access must use HTTPS through the reverse proxy.
+symbolic links. It uses `ffprobe` from FFmpeg 6 or newer (included in the
+Docker image) to read chapter durations. Install it on the server's `PATH`
+and rescan an existing library to populate durations. If a duration cannot be
+read, the scan logs explain the failure; a previously saved duration is kept
+only when the file has not changed. Book artwork is served from image files
+in the book's folder or its parent folder (for example, `cover.jpg`); a generic
+image is returned when no artwork is available. Plain-password login sends the
+password over the connection, so network access must use HTTPS through the
+reverse proxy.
 
 ## Audio transcoding
 
