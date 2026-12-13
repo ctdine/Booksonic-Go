@@ -1,99 +1,133 @@
 # Booksonic Go
 
-Booksonic Go is a Go audiobook server built around the Subsonic API. It is
-intended for listening to an existing audiobook library with clients such as
-Ultrasonic, without rearranging the library for the server.
+Booksonic Go is a self-hosted audiobook server written in Go. It lets you
+browse an existing audiobook library and listen with a compatible Subsonic
+client, such as Ultrasonic.
 
-## What it does
+## Features
 
-- Supports multiple user accounts and Subsonic password/token authentication.
-- Scans, browses, and searches audiobooks in the configured library folder.
-- Streams audio, transcodes to MP3 or Opus with FFmpeg, serves cover art, and
-  supports chapter downloads for offline listening.
-- Provides a small administrator page for user management and library scans.
-- Stores user and library metadata in SQLite; audiobook files remain in place.
+- Browse and search an author/book/chapter folder library.
+- Stream original audio or transcode to MP3 or Opus with FFmpeg.
+- Download individual chapters, view cover art, and save per-user bookmarks.
+- Manage users and start library scans from a small administrator page.
+- Store accounts, bookmarks, and library metadata in SQLite; audio files stay
+  in your library.
 
-The server does not provide a full web-based listening interface.
+Booksonic Go implements a subset of the Subsonic API. It does not provide a
+full web listening interface or whole-folder ZIP downloads.
 
-## Run locally
+## Quick start
 
-Build requirements: Go 1.27.4 or newer, CGO enabled, and a C compiler. Install
-FFmpeg with the `libmp3lame` and `libopus` encoders if you want transcoding.
+These commands use Bash. You need Go 1.27.4 or newer, CGO, a C compiler, and
+OpenSSL. Install FFmpeg with the `libmp3lame` and `libopus` encoders if you
+want transcoding.
 
-Create a data directory and a private credential-key file. Keep the key
-separate from database backups:
+1. Clone the repository and configure your library and data locations:
 
-```sh
-mkdir -p data secrets
-umask 077
-openssl rand -hex 32 > secrets/booksonic-credential-key
-chmod 600 secrets/booksonic-credential-key
+   ```bash
+   git clone https://github.com/ctdine/Booksonic-Go.git
+   cd Booksonic-Go
 
-export BOOKSONIC_DATA_DIR="$PWD/data"
-export BOOKSONIC_CREDENTIAL_KEY_FILE="$PWD/secrets/booksonic-credential-key"
-export BOOKSONIC_LIBRARY_DIR=/path/to/audiobooks
-```
+   export BOOKSONIC_LIBRARY_DIR="/path/to/audiobooks"
+   export BOOKSONIC_DATA_DIR="$HOME/.local/share/booksonic"
+   export BOOKSONIC_CREDENTIAL_KEY_FILE="$HOME/.config/booksonic/credential-key"
 
-Create the first administrator. The password is read from standard input
-rather than included in the command arguments:
+   mkdir -p "$BOOKSONIC_DATA_DIR" "$(dirname "$BOOKSONIC_CREDENTIAL_KEY_FILE")"
+   if [ ! -e "$BOOKSONIC_CREDENTIAL_KEY_FILE" ]; then
+     (umask 077; openssl rand -hex 32 > "$BOOKSONIC_CREDENTIAL_KEY_FILE")
+   fi
+   ```
 
-```sh
-read -r -s -p "Administrator password: " BOOKSONIC_USER_PASSWORD
-printf '\n'
-printf '%s\n' "$BOOKSONIC_USER_PASSWORD" |
-  go run ./cmd/booksonic user add --username admin --admin
-unset BOOKSONIC_USER_PASSWORD
-```
+   The key encrypts stored credentials. Keep a secure backup separate from
+   the database, and never commit or replace it: losing it makes existing
+   passwords unreadable.
 
-Start the server:
+2. Create the first administrator. The password is read from standard input:
 
-```sh
-go run ./cmd/booksonic serve
-```
+   ```bash
+   read -r -s -p "Administrator password: " BOOKSONIC_USER_PASSWORD
+   printf '\n'
+   printf '%s\n' "$BOOKSONIC_USER_PASSWORD" |
+     go run ./cmd/booksonic user add --username admin --admin
+   unset BOOKSONIC_USER_PASSWORD
+   ```
 
-By default, the HTTP server listens on `127.0.0.1:4041`. Open
-<http://localhost:4041/admin/> on the server computer to manage accounts and
-library scans. The admin page is not a listening interface.
+3. Start the server:
 
-## Remote access and Docker
+   ```bash
+   go run ./cmd/booksonic serve
+   ```
 
-The server speaks HTTP and Subsonic credentials may appear in request query
-strings. Do not expose port 4041 directly to the internet. Keep the Go server
-on loopback and use HTTPS through a trusted reverse proxy or private HTTPS
-service. Configure the proxy not to log full request URLs.
+4. Open <http://localhost:4041/admin/>, sign in, and start a library scan.
+   Then connect your Subsonic client to the server and sign in.
 
-For the existing Cloudflare and Nginx Proxy Manager route, terminate TLS in
-Nginx Proxy Manager and keep the Go origin reachable only by that trusted
-proxy. Do not expose the Go listener directly.
+The server listens on `127.0.0.1:4041` by default. Set the environment
+variables again when starting a new shell or configure them in your service
+manager.
 
-For a non-root container with a read-only library mount, see
-[`DEPLOY.md`](DEPLOY.md). It covers the Go Docker Compose setup, Tailscale
-Serve, Caddy, secret-file permissions, and resource limits.
+## Docker
 
-## Development and tests
+The included [Compose file](compose.go.yaml) builds the server locally and
+uses a non-root container with a read-only library mount. Follow the
+[deployment guide](DEPLOY.md) for directory permissions, key setup, and
+administrator creation.
 
-Run the Go checks used by CI:
+The [publishing workflow](.github/workflows/publish-image.yml) publishes
+`ghcr.io/ctdine/booksonic-go:latest` after changes to `master`, plus
+commit-specific and `v*` version tags. The image targets `linux/amd64`.
+Package visibility is controlled in GitHub Packages; private packages require
+authentication. The included Compose file builds locally rather than pulling
+this image.
 
-```sh
+## Configuration
+
+| Environment variable | Purpose | Default |
+| --- | --- | --- |
+| `BOOKSONIC_LIBRARY_DIR` | Audiobook library to scan | Unset |
+| `BOOKSONIC_DATA_DIR` | Writable directory for `booksonic.db` | `./data` |
+| `BOOKSONIC_CREDENTIAL_KEY_FILE` | Path to an owner-only file containing a 64-character hexadecimal key | Unset |
+| `BOOKSONIC_CREDENTIAL_KEY` | Hexadecimal key fallback when no key file is configured | Unset |
+| `BOOKSONIC_ADDR` | HTTP listen address | `127.0.0.1:4041` |
+
+A credential key is required to start the server or add a user. The key file is
+preferred to the environment variable and takes precedence when both are set.
+Additional settings for stream limits, transcoding, and request headers are
+described in the [deployment guide](DEPLOY.md).
+
+The library scanner ignores hidden entries and symbolic links. Cover art is
+read from a book folder or its parent. See the [user and library guide](docs/login-users.md)
+for account management, supported transcoding options, and scan details.
+
+## Remote access and security
+
+The server provides HTTP, not HTTPS, and Subsonic credentials can appear in
+request URLs. Do not expose port 4041 directly to the internet. Use a trusted
+HTTPS reverse proxy or private HTTPS service, and configure it not to log
+full request URLs. The [deployment guide](DEPLOY.md) includes Tailscale and
+Caddy examples.
+
+## Development and testing
+
+Run the checks used by CI:
+
+```bash
 go test -race ./...
 go vet ./...
 go build ./cmd/booksonic
 ```
 
-`make apitest` runs the full API integration suite against an already-running
-Go server; its missing-file test currently fails because `getSong` is not
-implemented. `make apitest-new` runs the supported API and media checks. See
-[`apitests/README.md`](apitests/README.md) for test setup and
-[`docs/login-users.md`](docs/login-users.md) for user management and library
-setup.
+For live API tests, start a server with the included test library and dedicated
+test accounts; see the [API test guide](apitests/README.md).
+`make apitest-new` runs the supported API and media checks. `make apitest`
+runs the full API suite, but its missing-file test currently fails because
+`getSong` is not implemented.
 
-## Project notes
+## More information
 
-- [`SCOPE.md`](SCOPE.md) lists the features this server is intended to provide.
-- [`PROJECT_RULES.md`](PROJECT_RULES.md) records development constraints.
-- [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md) documents security checks and
-  remediation status.
+- [Project scope](SCOPE.md)
+- [Contribution guidelines](CONTRIBUTING.md) and [project rules](PROJECT_RULES.md)
+- [Feature coverage](COVERAGE.md) and [security audit](SECURITY_AUDIT.md)
 
 ## License
 
-This project is licensed under the [GNU General Public License v3](LICENSE.txt).
+[GNU General Public License v3](LICENSE.txt).
