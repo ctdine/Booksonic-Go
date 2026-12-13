@@ -124,8 +124,7 @@ are not supported.
 Start the Go server with `BOOKSONIC_LIBRARY_DIR` set to the test library, then
 follow [`apitests/README.md`](../apitests/README.md) to run `make apitest`.
 It checks login, scanning, folder browsing, search, media, bookmarks, and
-missing-file handling. The missing-file check currently fails because
-`getSong` is not implemented. Set `BOOKSONIC_SECOND_USER` and
+missing-file handling. Set `BOOKSONIC_SECOND_USER` and
 `BOOKSONIC_SECOND_PASSWORD` for a second test account to check user isolation.
 `make apitest-new` additionally runs the focused media and transcoding tests,
 which require FFmpeg.

@@ -49,6 +49,7 @@ type apiResponse struct {
 	MusicFolders  *musicFoldersResponse  `json:"musicFolders,omitempty" xml:"musicFolders,omitempty"`
 	Indexes       *indexesResponse       `json:"indexes,omitempty" xml:"indexes,omitempty"`
 	Directory     *directoryResponse     `json:"directory,omitempty" xml:"directory,omitempty"`
+	Song          *apiEntry              `json:"song,omitempty" xml:"song,omitempty"`
 	SearchResult  *searchResult2Response `json:"searchResult2,omitempty" xml:"searchResult2,omitempty"`
 	ScanStatus    *scanStatusResponse    `json:"scanStatus,omitempty" xml:"scanStatus,omitempty"`
 	Bookmarks     *bookmarksResponse     `json:"bookmarks,omitempty" xml:"bookmarks,omitempty"`
@@ -210,6 +211,8 @@ func (h *RESTHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.getIndexes(w, r, format)
 	case "getMusicDirectory":
 		h.getMusicDirectory(w, r, format)
+	case "getSong":
+		h.getSong(w, r, format)
 	case "search2":
 		h.search2(w, r, format)
 	case "getCoverArt":
@@ -256,7 +259,7 @@ func restEndpoint(path string) (string, bool) {
 		return "", false
 	}
 	switch endpoint {
-	case "ping", "getMusicFolders", "getIndexes", "getMusicDirectory", "search2", "getCoverArt", "stream", "download",
+	case "ping", "getMusicFolders", "getIndexes", "getMusicDirectory", "getSong", "search2", "getCoverArt", "stream", "download",
 		"getBookmarks", "createBookmark", "deleteBookmark", "startScan", "getScanStatus":
 		return endpoint, true
 	default:
@@ -381,6 +384,33 @@ func (h *RESTHandler) getMusicDirectory(w http.ResponseWriter, r *http.Request, 
 		directory.Child = append(directory.Child, entry)
 	}
 	h.writeResponse(w, format, apiResponse{Status: "ok", Directory: directory})
+}
+
+func (h *RESTHandler) getSong(w http.ResponseWriter, r *http.Request, format string) {
+	id, err := requiredID(r.URL.Query(), "id")
+	if err != nil {
+		h.writeFailed(w, format, 10, err.Error())
+		return
+	}
+	if h.scanner == nil {
+		h.writeFailed(w, format, 70, "Chapter not found")
+		return
+	}
+	item, err := h.scanner.ItemByID(r.Context(), id)
+	if errors.Is(err, library.ErrItemNotFound) || (err == nil && item.IsDir) {
+		h.writeFailed(w, format, 70, "Chapter not found")
+		return
+	}
+	if err != nil {
+		h.internalError(w, "read library chapter", err)
+		return
+	}
+	entry, err := h.childEntry(r.Context(), item)
+	if err != nil {
+		h.internalError(w, "read library chapter details", err)
+		return
+	}
+	h.writeResponse(w, format, apiResponse{Status: "ok", Song: &entry})
 }
 
 func (h *RESTHandler) search2(w http.ResponseWriter, r *http.Request, format string) {
