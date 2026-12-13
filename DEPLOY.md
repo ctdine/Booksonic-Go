@@ -9,6 +9,14 @@ listening only on the computer running it.
 
 The [`compose.go.yaml`](./compose.go.yaml) file is for the Go server.
 
+The container publishing workflow pushes `ghcr.io/ctdine/booksonic-go:latest`
+on updates to `master`, along with a `sha-<commit>` tag. Docker-compatible
+Git tags beginning with `v` also publish an image with that tag, without
+changing `latest`. The image currently targets
+`linux/amd64`. Package visibility is managed separately in GitHub Packages;
+authenticate to GHCR before pulling if the package is private. The Compose
+instructions below build locally instead of pulling the published image.
+
 1. Install Docker Engine and the Docker Compose plugin.
 2. Create a folder for the database and the key file:
 
