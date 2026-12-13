@@ -71,6 +71,7 @@ type apiEntry struct {
 	Size     *int64 `json:"size,omitempty" xml:"size,attr,omitempty"`
 	IsDir    bool   `json:"isDir" xml:"isDir,attr"`
 	Track    *int   `json:"track,omitempty" xml:"track,attr,omitempty"`
+	Duration *int   `json:"duration,omitempty" xml:"duration,attr,omitempty"`
 }
 
 type apiArtist struct {
@@ -490,12 +491,13 @@ func normalizeResultCount(count int) int {
 
 func (h *RESTHandler) childEntry(ctx context.Context, item library.Item) (apiEntry, error) {
 	entry := apiEntry{
-		ID:     item.ID,
-		Title:  item.Title,
-		Artist: item.Artist,
-		Album:  item.Album,
-		IsDir:  item.IsDir,
-		Track:  item.Track,
+		ID:       item.ID,
+		Title:    item.Title,
+		Artist:   item.Artist,
+		Album:    item.Album,
+		IsDir:    item.IsDir,
+		Track:    item.Track,
+		Duration: item.Duration,
 	}
 	if !item.IsDir {
 		entry.Suffix = strings.ToLower(strings.TrimPrefix(filepath.Ext(item.Name), "."))

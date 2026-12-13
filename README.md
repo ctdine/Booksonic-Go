@@ -8,6 +8,7 @@ client, such as Ultrasonic.
 
 - Browse and search an author/book/chapter folder library.
 - Stream original audio or transcode to MP3 or Opus with FFmpeg.
+- Show chapter durations after scanning with `ffprobe` from FFmpeg 6 or newer.
 - Download individual chapters, view cover art, and save per-user bookmarks.
 - Add and remove users, change passwords, and start scans from an
   administrator page.
@@ -97,8 +98,10 @@ preferred to the environment variable and takes precedence when both are set.
 Additional settings for stream limits, transcoding, and request headers are
 described in the [deployment guide](DEPLOY.md).
 
-The library scanner ignores hidden entries and symbolic links. Cover art is
-read from a book folder or its parent unless an administrator selects an
+The library scanner ignores hidden entries and symbolic links. Install
+`ffprobe` from FFmpeg 6 or newer and rescan to populate chapter durations in
+an existing library. The Docker image already includes it. Cover art is read
+from a book folder or its parent unless an administrator selects an
 override. Searching sends the entered title and author to Open Library. See
 the [user and library guide](docs/login-users.md) for cover storage and
 privacy, account management, transcoding options, and scan details.
