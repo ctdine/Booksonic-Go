@@ -123,6 +123,15 @@
             <button class="button button-secondary" type="submit">Change password <span aria-hidden="true">&rarr;</span></button>
           </form>
         </div>
+        <div class="card">
+          <div class="card-heading"><div><h3>Remove a user</h3><p>Removing a user also permanently deletes their bookmarks.</p></div></div>
+          <form class="form-stack" method="post" action="/admin/users/remove">
+            <input type="hidden" name="csrf" value="{{.CSRF}}">
+            <label class="field">User <select name="username" required><option value="" selected disabled>Choose a user</option>{{range .Users}}<option value="{{.Username}}">{{.Username}}</option>{{end}}</select></label>
+            <label class="checkbox-field"><input type="checkbox" name="confirm" value="1" required> <span>I understand this permanently removes the user and their bookmarks.</span></label>
+            <button class="button button-danger" type="submit">Remove user <span aria-hidden="true">&rarr;</span></button>
+          </form>
+        </div>
       </div>
     </section>
 

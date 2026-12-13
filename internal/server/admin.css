@@ -168,6 +168,8 @@ h1, h2, h3, p { margin-top: 0; }
 .button-primary:hover { background: #194f3a; }
 .button-secondary { color: #2b6049; background: #f1f7f0; border-color: #e0ede0; }
 .button-secondary:hover { background: #e4f0e2; }
+.button-danger { color: #873e30; background: #fff4f0; border-color: #edd4ca; }
+.button-danger:hover { background: #f9e5dd; }
 .button-logout { min-height: 34px; padding: 0; color: #d6e8df; background: transparent; }
 .button-logout:hover { color: #fff; }
 .button-full { width: 100%; }

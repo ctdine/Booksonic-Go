@@ -51,9 +51,11 @@ administrator cannot be removed.
 
 Start the server with `go run ./cmd/booksonic serve`. Open
 `http://localhost:4041/admin/` on the server computer and log in with an
-administrator account. The page lists users, adds users, changes passwords,
-and starts and displays the status of library scans. Refresh the page to
-update the scan status. Changing your own password signs you out, and
+administrator account. The page lists, adds, and removes users, changes
+passwords, and starts and displays the status of library scans. Removing a
+user also deletes their bookmarks; the last administrator cannot be removed.
+Refresh the page to update the scan status. Changing your own password or
+removing your own account signs you out, and
 restarting the server ends all web sessions. The library folder is still
 configured through `BOOKSONIC_LIBRARY_DIR`.
 

@@ -9,7 +9,8 @@ client, such as Ultrasonic.
 - Browse and search an author/book/chapter folder library.
 - Stream original audio or transcode to MP3 or Opus with FFmpeg.
 - Download individual chapters, view cover art, and save per-user bookmarks.
-- Manage users and start library scans from a small administrator page.
+- Add and remove users, change passwords, and start scans from an
+  administrator page.
 - Store accounts, bookmarks, and library metadata in SQLite; audio files stay
   in your library.
 

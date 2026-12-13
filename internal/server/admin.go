@@ -40,6 +40,7 @@ const (
 type adminUserStore interface {
 	FindUser(context.Context, string) (auth.User, error)
 	ListUsers(context.Context) ([]auth.User, error)
+	DeleteUser(context.Context, string) error
 }
 
 type adminSession struct {
@@ -162,10 +163,12 @@ func (h *AdminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.addUser(w, r, session)
 	case r.Method == http.MethodPost && r.URL.Path == "/admin/users/password":
 		h.changePassword(w, r, session)
+	case r.Method == http.MethodPost && r.URL.Path == "/admin/users/remove":
+		h.removeUser(w, r, session)
 	case r.Method == http.MethodPost && r.URL.Path == "/admin/scan":
 		h.startScan(w, r, session)
 	case r.URL.Path == "/admin/logout" || r.URL.Path == "/admin/users/add" ||
-		r.URL.Path == "/admin/users/password" || r.URL.Path == "/admin/scan":
+		r.URL.Path == "/admin/users/password" || r.URL.Path == "/admin/users/remove" || r.URL.Path == "/admin/scan":
 		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	default:
@@ -192,6 +195,8 @@ func (h *AdminHandler) loginPage(w http.ResponseWriter, r *http.Request) {
 	message := ""
 	if r.URL.Query().Get("notice") == "password" {
 		message = "Password changed. Please log in again."
+	} else if r.URL.Query().Get("notice") == "removed" {
+		message = "Your account was removed."
 	}
 	h.render(w, "login", http.StatusOK, adminPage{CSRF: session.csrf, Notice: message})
 }
@@ -279,6 +284,31 @@ func (h *AdminHandler) changePassword(w http.ResponseWriter, r *http.Request, se
 	}
 }
 
+func (h *AdminHandler) removeUser(w http.ResponseWriter, r *http.Request, session adminSession) {
+	username := r.PostForm.Get("username")
+	if username == "" || r.PostForm.Get("confirm") != "1" {
+		h.dashboard(w, r, session, http.StatusBadRequest, "Choose a user and confirm removal.", "")
+		return
+	}
+	err := h.users.DeleteUser(r.Context(), username)
+	switch {
+	case errors.Is(err, auth.ErrUserNotFound):
+		h.dashboard(w, r, session, http.StatusNotFound, "User not found.", "")
+	case errors.Is(err, store.ErrLastAdmin):
+		h.dashboard(w, r, session, http.StatusConflict, "The last administrator cannot be removed.", "")
+	case err != nil:
+		h.internalError(w, "remove user", err)
+	default:
+		h.deleteUserSessions(username)
+		if username == session.username {
+			h.clearCookie(w, r)
+			http.Redirect(w, r, "/admin/login?notice=removed", http.StatusSeeOther)
+		} else {
+			http.Redirect(w, r, "/admin/?notice=removed", http.StatusSeeOther)
+		}
+	}
+}
+
 func (h *AdminHandler) startScan(w http.ResponseWriter, r *http.Request, session adminSession) {
 	if h.scanner == nil {
 		h.dashboard(w, r, session, http.StatusBadRequest, "Library folder is not configured.", "")
@@ -297,6 +327,8 @@ func notice(value string) string {
 		return "User created."
 	case "password":
 		return "Password changed."
+	case "removed":
+		return "User removed."
 	case "scan":
 		return "Library scan started."
 	default:

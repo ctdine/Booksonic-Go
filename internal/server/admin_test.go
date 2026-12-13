@@ -286,6 +286,117 @@ func TestAdminChangingOwnPasswordLogsOut(t *testing.T) {
 	}
 }
 
+func TestAdminRemoveUser(t *testing.T) {
+	handler, db, manager := newAdminTestHandler(t)
+	ctx := context.Background()
+	if err := manager.Create(ctx, "other-admin", "test-password", true); err != nil {
+		t.Fatal(err)
+	}
+	otherCookie, _ := adminLogin(t, handler, "other-admin")
+	cookie, token := adminLogin(t, handler, "admin")
+	page := adminRequest(handler, http.MethodGet, "/admin/", cookie, nil)
+	if !strings.Contains(page.Body.String(), `action="/admin/users/remove"`) {
+		t.Fatal("dashboard has no user removal form")
+	}
+	assertFormsHaveCSRF(t, page)
+
+	form := url.Values{"csrf": {token}, "username": {"other-admin"}, "confirm": {"1"}}
+	if response := adminRequest(handler, http.MethodPost, "/admin/users/remove", nil, form); response.Code != http.StatusForbidden {
+		t.Fatalf("unauthenticated removal: HTTP %d", response.Code)
+	}
+	listener, err := db.FindUser(ctx, "listener")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listenerID, listenerSession, err := handler.newSession("listener", sha256.Sum256(listener.EncryptedPassword))
+	if err != nil {
+		t.Fatal(err)
+	}
+	listenerCookie := &http.Cookie{Name: adminCookieName, Value: listenerID}
+	if response := adminRequest(handler, http.MethodPost, "/admin/users/remove", listenerCookie, url.Values{
+		"csrf": {listenerSession.csrf}, "username": {"other-admin"}, "confirm": {"1"},
+	}); response.Code != http.StatusForbidden {
+		t.Fatalf("non-administrator removal: HTTP %d", response.Code)
+	}
+	if response := adminRequest(handler, http.MethodGet, "/admin/users/remove", cookie, nil); response.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET removal: HTTP %d", response.Code)
+	}
+	for _, invalid := range []struct {
+		form url.Values
+		want int
+	}{
+		{url.Values{"csrf": {"wrong"}, "username": {"other-admin"}, "confirm": {"1"}}, http.StatusForbidden},
+		{url.Values{"csrf": {token}, "username": {"other-admin"}}, http.StatusBadRequest},
+	} {
+		response := adminRequest(handler, http.MethodPost, "/admin/users/remove", cookie, invalid.form)
+		if response.Code != invalid.want {
+			t.Fatalf("unconfirmed or invalid removal: HTTP %d", response.Code)
+		}
+		if _, err := db.FindUser(ctx, "other-admin"); err != nil {
+			t.Fatalf("invalid request removed user: %v", err)
+		}
+	}
+	if response := adminRequest(handler, http.MethodPost, "/admin/users/remove", cookie, form); response.Code != http.StatusSeeOther {
+		t.Fatalf("remove administrator: HTTP %d: %s", response.Code, response.Body.String())
+	}
+	if _, err := db.FindUser(ctx, "other-admin"); !errors.Is(err, auth.ErrUserNotFound) {
+		t.Fatalf("removed user lookup: %v", err)
+	}
+	if response := adminRequest(handler, http.MethodGet, "/admin/", otherCookie, nil); response.Code != http.StatusSeeOther {
+		t.Fatalf("removed user's session remains active: HTTP %d", response.Code)
+	}
+	if response := adminRequest(handler, http.MethodPost, "/admin/users/remove", cookie, form); response.Code != http.StatusNotFound {
+		t.Fatalf("remove missing user: HTTP %d", response.Code)
+	}
+	form.Set("username", "admin")
+	if response := adminRequest(handler, http.MethodPost, "/admin/users/remove", cookie, form); response.Code != http.StatusConflict {
+		t.Fatalf("remove last administrator: HTTP %d", response.Code)
+	}
+
+	if err := handler.scanner.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	roots, err := handler.scanner.Libraries(ctx)
+	if err != nil || len(roots) != 1 {
+		t.Fatalf("library roots: %v, %v", roots, err)
+	}
+	items, err := handler.scanner.Children(ctx, roots[0].ID)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("library items: %v, %v", items, err)
+	}
+	if err := db.CreateOrUpdateBookmark(ctx, "listener", items[0].ID, 750, ""); err != nil {
+		t.Fatal(err)
+	}
+	form.Set("username", "listener")
+	if response := adminRequest(handler, http.MethodPost, "/admin/users/remove", cookie, form); response.Code != http.StatusSeeOther {
+		t.Fatalf("remove listener: HTTP %d", response.Code)
+	}
+	bookmarks, err := db.ListBookmarks(ctx, "listener")
+	if err != nil || len(bookmarks) != 0 {
+		t.Fatalf("removed user's bookmarks: %v, %v", bookmarks, err)
+	}
+}
+
+func TestAdminRemovingOwnAccountLogsOut(t *testing.T) {
+	handler, db, manager := newAdminTestHandler(t)
+	if err := manager.Create(context.Background(), "other-admin", "test-password", true); err != nil {
+		t.Fatal(err)
+	}
+	cookie, token := adminLogin(t, handler, "admin")
+	removed := adminRequest(handler, http.MethodPost, "/admin/users/remove", cookie, url.Values{
+		"csrf": {token}, "username": {"admin"}, "confirm": {"1"},
+	})
+	if removed.Code != http.StatusSeeOther || removed.Header().Get("Location") != "/admin/login?notice=removed" {
+		t.Fatalf("remove own account: HTTP %d: %s", removed.Code, removed.Body.String())
+	}
+	if _, err := db.FindUser(context.Background(), "admin"); !errors.Is(err, auth.ErrUserNotFound) {
+		t.Fatalf("removed administrator lookup: %v", err)
+	}
+	if response := adminRequest(handler, http.MethodGet, "/admin/", cookie, nil); response.Code != http.StatusSeeOther {
+		t.Fatalf("removed user's session remains active: HTTP %d", response.Code)
+	}
+}
+
 func TestAdminCookieSecureBehindProxy(t *testing.T) {
 	handler, _, _ := newAdminTestHandler(t)
 	req := httptest.NewRequest(http.MethodGet, "http://localhost:4041/admin/login", nil)
