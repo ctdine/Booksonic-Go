@@ -10,5 +10,4 @@
 - Small changes. One commit per change.
 - Licence: GPLv3, same as the original.
 
-These rules apply to the new server. The old server is used only as a local
-reference for comparison; it is not the new implementation.
+These rules apply to the Go server.

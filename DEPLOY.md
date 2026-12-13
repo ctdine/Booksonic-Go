@@ -7,9 +7,7 @@ listening only on the computer running it.
 
 ## Start the Go server with Docker Compose
 
-The separate [`compose.go.yaml`](./compose.go.yaml) file is for the Go server.
-It does not change the existing [`compose.yaml`](./compose.yaml), which runs
-the legacy Booksonic Air image.
+The [`compose.go.yaml`](./compose.go.yaml) file is for the Go server.
 
 1. Install Docker Engine and the Docker Compose plugin.
 2. Create a folder for the database and the key file:

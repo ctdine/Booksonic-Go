@@ -1,9 +1,0 @@
-${AnsiColor.WHITE}  ____              _                    _      
-${AnsiColor.WHITE} | __ )  ___   ___ | | _____  ___  _ __ (_) ___ 
-${AnsiColor.WHITE} |  _ \ / _ \ / _ \| |/ / __|/ _ \| '_ \| |/ __|
-${AnsiColor.WHITE} | |_) | (_) | (_) |   <\__ \ (_) | | | | | (__ 
-${AnsiColor.WHITE} |____/ \___/ \___/|_|\_\___/\___/|_| |_|_|\___|
-${AnsiColor.WHITE}                                                
-${AnsiColor.WHITE}                          ${application.version}
-
-

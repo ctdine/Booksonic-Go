@@ -4,11 +4,6 @@ Booksonic Go is a Go audiobook server built around the Subsonic API. It is
 intended for listening to an existing audiobook library with clients such as
 Ultrasonic, without rearranging the library for the server.
 
-This repository also contains the older Java/Airsonic application as a
-reference. The root `Dockerfile` and `compose.go.yaml` are for the Go server;
-the existing `compose.yaml` and `install/docker/` files are for the legacy
-application.
-
 ## What it does
 
 - Supports multiple user accounts and Subsonic password/token authentication.
@@ -73,8 +68,7 @@ proxy. Do not expose the Go listener directly.
 
 For a non-root container with a read-only library mount, see
 [`DEPLOY.md`](DEPLOY.md). It covers the Go Docker Compose setup, Tailscale
-Serve, Caddy, secret-file permissions, and resource limits. The Go Compose
-file is separate from the legacy [`compose.yaml`](compose.yaml).
+Serve, Caddy, secret-file permissions, and resource limits.
 
 ## Development and tests
 
@@ -86,9 +80,12 @@ go vet ./...
 go build ./cmd/booksonic
 ```
 
-`make apitest-new` runs API integration tests against an already-running Go
-server. See [`docs/login-users.md`](docs/login-users.md) for user management,
-library setup, and API test details.
+`make apitest` runs the full API integration suite against an already-running
+Go server; its missing-file test currently fails because `getSong` is not
+implemented. `make apitest-new` runs the supported API and media checks. See
+[`apitests/README.md`](apitests/README.md) for test setup and
+[`docs/login-users.md`](docs/login-users.md) for user management and library
+setup.
 
 ## Project notes
 

@@ -1,6 +1,6 @@
 #
 # .gitignore
-# airsonic/airsonic
+# Booksonic Go
 #
 # Project-wide gitignores
 #
@@ -68,32 +68,6 @@ Session.vim
 *.bak
 
 
-## Java.gitignore
-*.class
-
-# Mobile Tools for Java (J2ME)
-.mtj.tmp/
-
-# Package Files #
-*.jar
-*.war
-*.ear
-
-# virtual machine crash logs, see http://www.java.com/en/download/help/error_hotspot.xml
-hs_err_pid*
-
-
-## Maven.gitignore
-target/
-pom.xml.tag
-pom.xml.releaseBackup
-pom.xml.versionsBackup
-pom.xml.next
-release.properties
-dependency-reduced-pom.xml
-buildNumber.properties
-.mvn/timing.properties
-
 ## Eclipse.gitignore
 .metadata
 bin/
@@ -110,15 +84,9 @@ local.properties
 # Eclipse Core
 .project
 
-# Local Booksonic-Air test configuration and database
+# Local test configuration and database
 /testdata/air-config/
 /data/
-
-# m2e-code-quality Eclipse IDE plugin temporary configuration files for Eclipse CS Checkstyle / PMD / SpotBugs Plug-Ins
-.checkstyle
-.pmd
-.pmdruleset.xml
-.fbExcludeFilterFile
 
 # Intellij
 *.iml
@@ -136,12 +104,6 @@ local.properties
 # CDT-specific (C/C++ Development Tooling)
 .cproject
 
-# JDT-specific (Eclipse Java Development Tools)
-.classpath
-
-# Java annotation processor (APT)
-.factorypath
-
 # PDT-specific (PHP Development Tools)
 .buildpath
 
@@ -153,9 +115,6 @@ local.properties
 
 # TeXlipse plugin
 .texlipse
-
-# STS (Spring Tool Suite)
-.springBeans
 
 # Code Recommenders
 .recommenders/

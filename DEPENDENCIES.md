@@ -1,4 +1,5 @@
 # Dependencies
 
-- Planned: `modernc.org/sqlite`, a pure-Go SQLite driver for storing users
-  and settings. It has not been installed yet.
+Go dependencies are listed in [go.mod](go.mod). Building requires CGO and a C
+compiler. FFmpeg with the `libmp3lame` and `libopus` encoders is required for
+audio transcoding.

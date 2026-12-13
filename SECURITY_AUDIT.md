@@ -1,7 +1,7 @@
 # Go Audiobook Server Security Audit
 
 **Audit date:** 2026-12-12
-**Scope:** Go server under `cmd/booksonic` and `internal/`. The repository also contains a separate legacy Java/Airsonic application; Docker findings are scoped accordingly.
+**Scope:** Go server under `cmd/booksonic` and `internal/`.
 
 ## Remediation summary
 
@@ -11,7 +11,7 @@
 | 2 | Medium | Unbounded concurrent streams and transcodes | Fixed: configurable per-user/global limits; default total stream cap is eight |
 | 3 | Medium | Login-attempt state could be exhausted with attacker-chosen usernames | Fixed: usernames are bounded and the limiter evicts expired entries |
 | 4 | Low | Library path validation could race a filesystem path swap | Fixed: files open relative to the library root |
-| 5 | Low | Legacy Java Docker image runs as root | Accepted, legacy application is outside Go-server deployment scope |
+| 5 | Low | Legacy Java Docker image runs as root | Resolved: legacy image removed from the repository |
 
 ## Finding details
 
@@ -45,10 +45,9 @@
 
 ### 5. Low — Legacy Java container runs as root
 
-**File:** `install/docker/Dockerfile:1-37`
-**Status:** Accepted, not changed; this image builds the legacy Java application, not the Go server.
+**Status:** Resolved by removing the legacy image from the repository. Separately deployed copies are unaffected.
 **Abuse:** A compromise of that legacy container could have root privileges inside the container.
-**Suggested fix:** If the legacy image remains deployed, move it to a non-root user and review its mounts and exposed ports.
+**Suggested fix:** If the legacy image remains deployed elsewhere, move it to a non-root user and review its mounts and exposed ports.
 
 ## 1. Login and REST authentication
 
@@ -108,9 +107,9 @@ The Go server itself serves HTTP, and Subsonic clients can send credentials in q
 
 ## 9. Docker and deployment
 
-**Verdict: Go deployment is hardened; the legacy Java image remains out of scope.**
+**Verdict: Go deployment is hardened.**
 
-The Go `Dockerfile` runs as UID 10001, exposes port 4041, and does not bake in the credential key. `compose.go.yaml` binds the published port to host loopback, mounts the library read-only, and mounts the credential key as a read-only secret file. The legacy `install/docker/Dockerfile` still lacks a non-root user; it builds the separate legacy Java application and was not changed.
+The Go `Dockerfile` runs as UID 10001, exposes port 4041, and does not bake in the credential key. `compose.go.yaml` binds the published port to host loopback, mounts the library read-only, and mounts the credential key as a read-only secret file.
 
 ## 10. Dependencies (`govulncheck`)
 

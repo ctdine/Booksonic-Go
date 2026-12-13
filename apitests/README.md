@@ -6,10 +6,10 @@ the three fake books from `testdata/library` scanned into the server. Use a
 dedicated test account with permission to scan and download.
 
 In a terminal opened in the repository, set the server address and account
-name. For example, for the local reference server:
+name. For example, for the local Go server:
 
 ```sh
-export BOOKSONIC_URL=http://localhost:4040
+export BOOKSONIC_URL=http://localhost:4041
 export BOOKSONIC_USER=admin
 ```
 
@@ -22,7 +22,9 @@ printf '\n'
 export BOOKSONIC_PASSWORD
 ```
 
-Then run `make apitest`. Run it a second time to check repeatability.
+Then run `make apitest`. The missing-file test currently fails because the Go
+server does not implement `getSong`. To run the supported API checks and
+FFmpeg-dependent media tests, use `make apitest-new`.
 The tests do not save the password in the repository. Use HTTPS for a server
 outside your own machine: the plain-password compatibility test sends the
 password to the server.

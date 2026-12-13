@@ -1,9 +1,0 @@
-# List of available themes.
-#
-# Format:
-# theme_id theme_description theme_parent_id
-#
-# Author: Sindre Mehus
-
-# The original Airsonic theme.
-default "Booksonic Default" booksonic

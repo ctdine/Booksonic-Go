@@ -93,12 +93,11 @@ are not supported.
 
 ## Check login and browsing with the API tests
 
-Start the Go server with `BOOKSONIC_LIBRARY_DIR` set, then set `BOOKSONIC_USER`
-and `BOOKSONIC_PASSWORD` for an administrator test account and run
-`make apitest-new`. It checks cover art, raw streaming, byte-range seeking,
-chapter downloads, and transcoding with FFmpeg, then checks login, scanning,
-folder browsing, search, media, and bookmarks against `http://localhost:4041`.
-To check separate users, also set `BOOKSONIC_SECOND_USER` and
-`BOOKSONIC_SECOND_PASSWORD` for a second test account; otherwise that check is
-skipped. It does not run the old server or modify the API test files. The full
-`make apitest` target remains for later, once other endpoints are implemented.
+Start the Go server with `BOOKSONIC_LIBRARY_DIR` set to the test library, then
+follow [`apitests/README.md`](../apitests/README.md) to run `make apitest`.
+It checks login, scanning, folder browsing, search, media, bookmarks, and
+missing-file handling. The missing-file check currently fails because
+`getSong` is not implemented. Set `BOOKSONIC_SECOND_USER` and
+`BOOKSONIC_SECOND_PASSWORD` for a second test account to check user isolation.
+`make apitest-new` additionally runs the focused media and transcoding tests,
+which require FFmpeg.
