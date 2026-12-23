@@ -35,12 +35,69 @@ func (s *SQLite) LibraryStatistics(ctx context.Context, root string) (library.St
 	return stats, nil
 }
 
+// largeLibrary is the number of known audio files from which a scan missing
+// more than half of them is refused. Smaller libraries are refused only when
+// the scan finds no audio files at all.
+const largeLibrary = 20
+
+var _ library.GuardedRepository = (*SQLite)(nil)
+
+// SaveScan replaces the saved library, removing items that are not in items
+// together with their bookmarks.
 func (s *SQLite) SaveScan(ctx context.Context, root string, items []library.Item) (int64, error) {
+	return s.saveScan(ctx, root, items, false)
+}
+
+// SaveGuardedScan is SaveScan, but changes nothing and returns a
+// *library.MissingFilesError if too many known audio files are missing.
+func (s *SQLite) SaveGuardedScan(ctx context.Context, root string, items []library.Item) (int64, error) {
+	return s.saveScan(ctx, root, items, true)
+}
+
+func checkMissingFiles(ctx context.Context, tx *sql.Tx, root string, items []library.Item) error {
+	found := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		if !item.IsDir {
+			found[item.Path] = struct{}{}
+		}
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT path FROM library_items WHERE library_root = ? AND is_dir = 0", root)
+	if err != nil {
+		return fmt.Errorf("list known audio files: %w", err)
+	}
+	defer rows.Close()
+	known, missing := 0, 0
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return fmt.Errorf("read known audio file: %w", err)
+		}
+		known++
+		if _, ok := found[path]; !ok {
+			missing++
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate known audio files: %w", err)
+	}
+	if (known > 0 && len(found) == 0) || (known >= largeLibrary && missing*2 > known) {
+		return &library.MissingFilesError{Known: known, Missing: missing}
+	}
+	return nil
+}
+
+func (s *SQLite) saveScan(ctx context.Context, root string, items []library.Item, guarded bool) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("begin library scan save: %w", err)
 	}
 	defer tx.Rollback()
+
+	if guarded {
+		if err := checkMissingFiles(ctx, tx, root, items); err != nil {
+			return 0, err
+		}
+	}
 
 	var rootID, generation int64
 	err = tx.QueryRowContext(ctx,

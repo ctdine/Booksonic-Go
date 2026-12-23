@@ -26,6 +26,9 @@ type Status struct {
 	Scanning bool
 	Count    int
 	Error    string
+	// Refused is set when the last scan was not saved because too many known
+	// audio files were missing.
+	Refused bool
 }
 
 type Scanner struct {
@@ -82,21 +85,43 @@ func (s *Scanner) Close() error {
 	return nil
 }
 
+// Start begins a scan in the background. The scan is not saved if too many
+// known audio files are missing. It does nothing if a scan is already running.
 func (s *Scanner) Start() error {
+	if err := s.start(false); err != nil && !errors.Is(err, ErrScanInProgress) {
+		return err
+	}
+	return nil
+}
+
+// StartAllowingRemovals begins one scan that is saved however many audio files
+// are missing. It returns ErrScanInProgress if a scan is already running.
+func (s *Scanner) StartAllowingRemovals() error {
+	return s.start(true)
+}
+
+func (s *Scanner) start(allowRemovals bool) error {
 	s.mu.Lock()
 	if s.status.Scanning {
 		s.mu.Unlock()
-		return nil
+		return ErrScanInProgress
 	}
 	s.status = Status{Scanning: true}
 	s.mu.Unlock()
 
 	go func() {
-		err := s.scan(context.Background())
+		err := s.scan(context.Background(), allowRemovals)
 		s.mu.Lock()
 		s.status.Scanning = false
 		if err != nil {
 			s.status.Error = "Library scan failed; check the server logs."
+			var missing *MissingFilesError
+			if errors.As(err, &missing) {
+				s.status.Refused = true
+				s.status.Error = fmt.Sprintf("Scan not saved: %d of %d known audio files are missing. "+
+					"The library and bookmarks were not changed. Check that the audiobook folder is connected, then scan again.",
+					missing.Missing, missing.Known)
+			}
 			s.logger.Printf("scan library: %s", s.redactLibraryPath(err.Error()))
 		}
 		s.mu.Unlock()
@@ -105,7 +130,7 @@ func (s *Scanner) Start() error {
 }
 
 func (s *Scanner) Scan(ctx context.Context) error {
-	return s.scan(ctx)
+	return s.scan(ctx, false)
 }
 
 func (s *Scanner) Status() Status {
@@ -437,7 +462,7 @@ func coverArtRank(name string) int {
 	}
 }
 
-func (s *Scanner) scan(ctx context.Context) error {
+func (s *Scanner) scan(ctx context.Context, allowRemovals bool) error {
 	rootInfo, err := os.Stat(s.root)
 	if err != nil {
 		return fmt.Errorf("inspect library root: %w", err)
@@ -586,7 +611,11 @@ func (s *Scanner) scan(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if _, err := s.repository.SaveScan(ctx, s.root, items); err != nil {
+	save := s.repository.SaveScan
+	if guarded, ok := s.repository.(GuardedRepository); ok && !allowRemovals {
+		save = guarded.SaveGuardedScan
+	}
+	if _, err := save(ctx, s.root, items); err != nil {
 		return fmt.Errorf("save library scan: %w", err)
 	}
 	return nil

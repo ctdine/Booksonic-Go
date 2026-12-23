@@ -378,7 +378,20 @@ func (h *AdminHandler) startScan(w http.ResponseWriter, r *http.Request, session
 		h.dashboard(w, r, session, http.StatusBadRequest, "Library folder is not configured.", "")
 		return
 	}
-	if err := h.scanner.Start(); err != nil {
+	start := h.scanner.Start
+	if r.PostForm.Get("allow_removals") != "" {
+		if r.PostForm.Get("allow_removals") != "1" || r.PostForm.Get("confirm") != "1" {
+			h.dashboard(w, r, session, http.StatusBadRequest, "Confirm that missing files and their bookmarks can be removed.", "")
+			return
+		}
+		start = h.scanner.StartAllowingRemovals
+	}
+	err := start()
+	if errors.Is(err, library.ErrScanInProgress) {
+		h.dashboard(w, r, session, http.StatusConflict, "A library scan is already running. Try again when it finishes.", "")
+		return
+	}
+	if err != nil {
 		h.internalError(w, "start library scan", err)
 		return
 	}

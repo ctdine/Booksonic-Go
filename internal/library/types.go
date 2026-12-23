@@ -3,6 +3,7 @@ package library
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -39,6 +40,25 @@ type Statistics struct {
 type SelectedCover struct {
 	Data        []byte
 	ContentType string
+}
+
+// MissingFilesError reports a scan that was not saved because too many known
+// audio files were missing from it.
+type MissingFilesError struct {
+	Known   int
+	Missing int
+}
+
+func (e *MissingFilesError) Error() string {
+	return fmt.Sprintf("scan not saved: %d of %d known audio files are missing", e.Missing, e.Known)
+}
+
+// GuardedRepository can refuse a scan that would remove much of the library,
+// along with the bookmarks that belong to it.
+type GuardedRepository interface {
+	// SaveGuardedScan returns a *MissingFilesError and changes nothing when too
+	// many known audio files are missing.
+	SaveGuardedScan(ctx context.Context, root string, items []Item) (int64, error)
 }
 
 type Repository interface {

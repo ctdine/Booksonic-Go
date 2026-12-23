@@ -62,6 +62,13 @@ your own role to listener signs you out, and
 restarting the server ends all web sessions. The library folder is still
 configured through `BOOKSONIC_LIBRARY_DIR`.
 
+A scan is not saved if it finds no audio files in a library that had some, or
+if more than half of the known files are missing from a library of 20 or more.
+This protects bookmarks when the audiobook folder is disconnected. Moved and
+renamed files count as missing. If the files were removed on purpose, the
+administration page offers a one-time scan that removes them and their
+bookmarks after you confirm. Subsonic clients cannot start that kind of scan.
+
 Use HTTPS for the administration page when connecting from another device;
 the browser session cookie is restricted to HTTPS except on localhost.
 If HTTPS is terminated by a reverse proxy, configure it to send a standard

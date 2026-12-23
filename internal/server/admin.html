@@ -172,6 +172,14 @@
             <button class="button button-secondary" type="submit">Start library scan <span aria-hidden="true">&rarr;</span></button>
           </form>
           {{if .Scan.Error}}<p class="notice notice-error scan-error" role="alert">{{.Scan.Error}}</p>{{end}}
+          {{if .Scan.Refused}}
+          <form class="form-stack scan-error" method="post" action="/admin/scan">
+            <input type="hidden" name="csrf" value="{{.CSRF}}">
+            <input type="hidden" name="allow_removals" value="1">
+            <label class="checkbox-field"><input type="checkbox" name="confirm" value="1" required> <span>I removed or moved these files on purpose. Permanently delete the missing files from the library, along with everyone's bookmarks for them.</span></label>
+            <button class="button button-danger" type="submit">Scan and remove missing files</button>
+          </form>
+          {{end}}
         {{else}}
           <div><h3>Library not configured</h3><p class="section-description">Set a library folder before starting a scan.</p></div>
         {{end}}
