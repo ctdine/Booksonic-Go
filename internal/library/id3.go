@@ -1,6 +1,7 @@
 package library
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/binary"
 	"errors"
@@ -22,6 +23,17 @@ type audioTags struct {
 	Track       *int
 }
 
+// Header and frame flags used by readID3.
+const (
+	id3Unsynchronised  = 0x80
+	id3ExtendedHeader  = 0x40
+	frameGrouped       = 0x40
+	frameCompressed    = 0x08
+	frameEncrypted     = 0x04
+	frameUnsynchronise = 0x02
+	frameDataLength    = 0x01
+)
+
 func readID3(path string) (audioTags, error) {
 	var tags audioTags
 	file, err := os.Open(path)
@@ -30,95 +42,198 @@ func readID3(path string) (audioTags, error) {
 	}
 	defer file.Close()
 
-	var header [10]byte
-	if _, err := io.ReadFull(file, header[:]); err != nil {
-		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-			return tags, nil
-		}
-		return tags, fmt.Errorf("read ID3 header: %w", err)
-	}
-	if string(header[:3]) != "ID3" || (header[3] != 3 && header[3] != 4) {
-		return tags, nil
-	}
-	tagSize, err := synchsafe(header[6:10])
-	if err != nil {
-		return tags, fmt.Errorf("read ID3 tag size: %w", err)
-	}
-	info, err := file.Stat()
-	if err != nil {
-		return tags, fmt.Errorf("inspect audio file: %w", err)
-	}
-	tagEnd := int64(10) + int64(tagSize)
-	if tagEnd > info.Size() {
-		return tags, errors.New("ID3 tag extends beyond the audio file")
-	}
-
-	offset := int64(10)
-	if header[5]&0x40 != 0 {
-		var extendedSizeBytes [4]byte
-		if _, err := file.ReadAt(extendedSizeBytes[:], offset); err != nil {
-			return tags, fmt.Errorf("read ID3 extended header: %w", err)
-		}
-		extendedSize, err := frameSize(extendedSizeBytes[:], header[3])
-		if err != nil {
-			return tags, fmt.Errorf("read ID3 extended header size: %w", err)
-		}
-		skip := int64(extendedSize)
-		if header[3] == 3 {
-			skip += 4
-		}
-		if skip < 4 || offset+skip > tagEnd {
-			return tags, errors.New("invalid ID3 extended header size")
-		}
-		offset += skip
-	}
-
-	for offset+10 <= tagEnd {
-		var frameHeader [10]byte
-		if _, err := file.ReadAt(frameHeader[:], offset); err != nil {
-			return tags, fmt.Errorf("read ID3 frame header: %w", err)
-		}
-		frameID := string(frameHeader[:4])
-		if frameID == "\x00\x00\x00\x00" {
-			break
-		}
-		size, err := frameSize(frameHeader[4:8], header[3])
-		if err != nil {
-			return tags, fmt.Errorf("read ID3 frame %q size: %w", frameID, err)
-		}
-		dataOffset := offset + 10
-		if int64(size) > tagEnd-dataOffset {
-			return tags, fmt.Errorf("ID3 frame %q extends beyond its tag", frameID)
-		}
-		if isTextFrame(frameID) && frameSizeIsReadable(size) && frameHeader[8] == 0 && frameHeader[9] == 0 {
-			data := make([]byte, size)
-			if _, err := file.ReadAt(data, dataOffset); err != nil {
-				return tags, fmt.Errorf("read ID3 frame %q: %w", frameID, err)
-			}
-			value := decodeTextFrame(data)
-			switch frameID {
-			case "TIT2":
-				tags.Title = firstValue(tags.Title, value)
-			case "TPE1":
-				tags.Artist = firstValue(tags.Artist, value)
-			case "TPE2":
-				tags.AlbumArtist = firstValue(tags.AlbumArtist, value)
-			case "TALB":
-				tags.Album = firstValue(tags.Album, value)
-			case "TRCK":
-				tags.Track = firstTrack(tags.Track, value)
-			}
-		}
-		offset = dataOffset + int64(size)
-	}
-
+	// Tags read before an error are still returned.
+	err = parseID3(file, &tags)
 	if tags.Artist == "" {
 		tags.Artist = tags.AlbumArtist
 	}
 	if tags.AlbumArtist == "" {
 		tags.AlbumArtist = tags.Artist
 	}
-	return tags, nil
+	return tags, err
+}
+
+func parseID3(file *os.File, tags *audioTags) error {
+	var header [10]byte
+	if _, err := io.ReadFull(file, header[:]); err != nil {
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return nil
+		}
+		return fmt.Errorf("read ID3 header: %w", err)
+	}
+	version := header[3]
+	if string(header[:3]) != "ID3" || (version != 3 && version != 4) {
+		return nil
+	}
+	tagSize, err := synchsafe(header[6:10])
+	if err != nil {
+		return fmt.Errorf("read ID3 tag size: %w", err)
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return fmt.Errorf("inspect audio file: %w", err)
+	}
+	if int64(10)+int64(tagSize) > info.Size() {
+		return errors.New("ID3 tag extends beyond the audio file")
+	}
+
+	section := io.NewSectionReader(file, 10, int64(tagSize))
+	var body tagBody = seekableBody{section}
+	if version == 3 && header[5]&id3Unsynchronised != 0 {
+		// Version 2.3 frame sizes do not count the added bytes, so the whole
+		// tag must be decoded to find where each frame starts.
+		body = streamedBody{&resynchronizer{source: bufio.NewReader(section)}}
+	}
+
+	if header[5]&id3ExtendedHeader != 0 {
+		var sizeBytes [4]byte
+		if _, err := io.ReadFull(body, sizeBytes[:]); err != nil {
+			return fmt.Errorf("read ID3 extended header: %w", err)
+		}
+		size, err := frameSize(sizeBytes[:], version)
+		if err != nil {
+			return fmt.Errorf("read ID3 extended header size: %w", err)
+		}
+		skip := int64(size)
+		if version == 4 {
+			skip -= 4 // Version 2.4 counts the size field itself.
+		}
+		if skip < 0 || body.skip(skip) != nil {
+			return errors.New("invalid ID3 extended header size")
+		}
+	}
+
+	for {
+		var frameHeader [10]byte
+		if _, err := io.ReadFull(body, frameHeader[:]); err != nil {
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				return nil
+			}
+			return fmt.Errorf("read ID3 frame header: %w", err)
+		}
+		frameID := string(frameHeader[:4])
+		if frameID == "\x00\x00\x00\x00" {
+			return nil
+		}
+		size, err := frameSize(frameHeader[4:8], version)
+		if err != nil {
+			return fmt.Errorf("read ID3 frame %q size: %w", frameID, err)
+		}
+		if !isTextFrame(frameID) || !frameSizeIsReadable(size) {
+			err = body.skip(int64(size))
+		} else {
+			data := make([]byte, size)
+			if _, err = io.ReadFull(body, data); err == nil {
+				if data, ok := frameContent(data, header, frameHeader); ok {
+					tags.set(frameID, decodeTextFrame(data))
+				}
+			}
+		}
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return fmt.Errorf("ID3 frame %q extends beyond its tag", frameID)
+		}
+		if err != nil {
+			return fmt.Errorf("read ID3 frame %q: %w", frameID, err)
+		}
+	}
+}
+
+func (t *audioTags) set(frameID, value string) {
+	switch frameID {
+	case "TIT2":
+		t.Title = firstValue(t.Title, value)
+	case "TPE1":
+		t.Artist = firstValue(t.Artist, value)
+	case "TPE2":
+		t.AlbumArtist = firstValue(t.AlbumArtist, value)
+	case "TALB":
+		t.Album = firstValue(t.Album, value)
+	case "TRCK":
+		t.Track = firstTrack(t.Track, value)
+	}
+}
+
+// frameContent removes any additions described by the frame's flags. It
+// reports false for frames that cannot be read, such as compressed ones.
+func frameContent(data []byte, tagHeader, frameHeader [10]byte) ([]byte, bool) {
+	flags := frameHeader[9]
+	if tagHeader[3] == 3 {
+		return data, frameHeader[8] == 0 && flags == 0
+	}
+	if flags&(frameCompressed|frameEncrypted) != 0 {
+		return nil, false
+	}
+	extra := 0
+	if flags&frameGrouped != 0 {
+		extra++
+	}
+	if flags&frameDataLength != 0 {
+		extra += 4
+	}
+	if len(data) < extra {
+		return nil, false
+	}
+	data = data[extra:]
+	if flags&frameUnsynchronise != 0 || tagHeader[5]&id3Unsynchronised != 0 {
+		data = bytes.ReplaceAll(data, []byte{0xFF, 0x00}, []byte{0xFF})
+	}
+	return data, true
+}
+
+// tagBody reads the part of a tag after its header. skip returns io.EOF if
+// fewer than n bytes remain.
+type tagBody interface {
+	io.Reader
+	skip(n int64) error
+}
+
+type seekableBody struct{ *io.SectionReader }
+
+func (b seekableBody) skip(n int64) error {
+	position, err := b.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return err
+	}
+	if n > b.Size()-position {
+		return io.EOF
+	}
+	_, err = b.Seek(n, io.SeekCurrent)
+	return err
+}
+
+type streamedBody struct{ io.Reader }
+
+func (b streamedBody) skip(n int64) error {
+	_, err := io.CopyN(io.Discard, b.Reader, n)
+	return err
+}
+
+// resynchronizer reverses ID3 unsynchronisation by dropping the zero byte that
+// was added after each 0xFF.
+type resynchronizer struct {
+	source  *bufio.Reader
+	afterFF bool
+}
+
+func (r *resynchronizer) Read(p []byte) (int, error) {
+	n := 0
+	for n < len(p) {
+		b, err := r.source.ReadByte()
+		if err != nil {
+			if n > 0 {
+				return n, nil
+			}
+			return 0, err
+		}
+		if r.afterFF && b == 0 {
+			r.afterFF = false
+			continue
+		}
+		r.afterFF = b == 0xFF
+		p[n] = b
+		n++
+	}
+	return n, nil
 }
 
 func synchsafe(value []byte) (uint32, error) {
