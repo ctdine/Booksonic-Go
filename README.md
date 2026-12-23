@@ -92,6 +92,7 @@ this image.
 | `BOOKSONIC_CREDENTIAL_KEY_FILE` | Path to an owner-only file containing a 64-character hexadecimal key | Unset |
 | `BOOKSONIC_CREDENTIAL_KEY` | Hexadecimal key fallback when no key file is configured | Unset |
 | `BOOKSONIC_ADDR` | HTTP listen address | `127.0.0.1:4041` |
+| `BOOKSONIC_TRUSTED_PROXIES` | Reverse proxies allowed to report visitors' addresses | Unset |
 
 A credential key is required to start the server or add a user. The key file is
 preferred to the environment variable and takes precedence when both are set.

@@ -68,6 +68,10 @@ func serve() error {
 	if err != nil {
 		return err
 	}
+	trustedProxies, err := server.ParseTrustedProxies(os.Getenv("BOOKSONIC_TRUSTED_PROXIES"))
+	if err != nil {
+		return fmt.Errorf("read BOOKSONIC_TRUSTED_PROXIES: %w", err)
+	}
 	var scanner *library.Scanner
 	if libraryDir := os.Getenv("BOOKSONIC_LIBRARY_DIR"); libraryDir != "" {
 		scanner, err = library.NewScanner(libraryDir, database, log.Default())
@@ -102,7 +106,7 @@ func serve() error {
 		}
 		restHandler.ServeHTTP(w, r)
 	})
-	httpServer := newHTTPServer(listenAddress(), handler, streamLimits.MaxHeaderBytes)
+	httpServer := newHTTPServer(listenAddress(), trustedProxies.Handler(handler), streamLimits.MaxHeaderBytes)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

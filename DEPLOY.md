@@ -108,6 +108,33 @@ Use HTTPS even when clients support token login. Tokens and salts are still
 credentials, and unencrypted HTTP lets anyone on the network observe them.
 Keep the server's key file private and separate from database backups.
 
+## Login limits behind a reverse proxy
+
+Five wrong passwords lock that username out for a minute, but only for the
+address they came from. Behind a reverse proxy every visitor seems to share
+the proxy's address, so one visitor can lock out everyone using that username.
+To prevent this, set `BOOKSONIC_TRUSTED_PROXIES` to a comma-separated list of
+the proxy's IP addresses or CIDR ranges, for example:
+
+```yaml
+environment:
+  BOOKSONIC_TRUSTED_PROXIES: "172.20.0.5"
+```
+
+Use the address that Booksonic sees, which for a proxy in Docker is usually
+its container or Docker network gateway address. The server then reads the
+visitor's address from `X-Forwarded-For`, which the proxy must add to rather
+than pass through unchanged. It uses the last address in the header that is not
+a trusted proxy. If Cloudflare is in front of the proxy, also list
+[Cloudflare's address ranges](https://www.cloudflare.com/ips/); otherwise
+visitors are identified by Cloudflare's addresses.
+
+List only proxies you control or rely on, and make the proxy the only route in
+from those addresses. Anyone who can connect from a trusted address can claim
+to be any visitor. In particular, trusting a Docker gateway address may also
+trust direct connections to a published port. An invalid value stops the server
+at startup. When unset, `X-Forwarded-For` is ignored.
+
 ## Resource limits
 
 Defaults are 8 active streams per account and 8 total, with at most 2
