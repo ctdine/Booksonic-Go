@@ -95,6 +95,17 @@ func OpenSQLite(ctx context.Context, path string) (*SQLite, error) {
 			return nil, fmt.Errorf("add library duration column: %w", err)
 		}
 	}
+	var hasUnreadable int
+	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_table_info('library_items') WHERE name = 'unreadable')").Scan(&hasUnreadable); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("check library unreadable column: %w", err)
+	}
+	if hasUnreadable == 0 {
+		if _, err := db.ExecContext(ctx, "ALTER TABLE library_items ADD COLUMN unreadable INTEGER NOT NULL DEFAULT 0 CHECK (unreadable IN (0, 1))"); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("add library unreadable column: %w", err)
+		}
+	}
 	if _, err := db.ExecContext(ctx, `
 		CREATE TABLE IF NOT EXISTS selected_covers (
 			library_root TEXT NOT NULL,

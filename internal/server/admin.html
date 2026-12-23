@@ -184,6 +184,13 @@
           <div><h3>Library not configured</h3><p class="section-description">Set a library folder before starting a scan.</p></div>
         {{end}}
       </div>
+      {{if .Unreadable}}
+      <details class="card unreadable-card">
+        <summary>{{.Statistics.Unreadable}} audio {{if eq .Statistics.Unreadable 1}}file{{else}}files{{end}} could not be read</summary>
+        <p class="section-description">These files may be damaged. Replace them using the same names to keep bookmarks, then scan again.{{if gt .Statistics.Unreadable (len .Unreadable)}} Showing the first {{len .Unreadable}}.{{end}}</p>
+        <ul>{{range .Unreadable}}<li>{{.}}</li>{{end}}</ul>
+      </details>
+      {{end}}
     </section>
     <footer class="page-footer">BOOKSONIC <span aria-hidden="true">&middot;</span> MADE FOR LISTENING</footer>
   </main>

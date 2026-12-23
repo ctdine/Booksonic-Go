@@ -212,6 +212,9 @@ h1, h2, h3, p { margin-top: 0; }
 .scan-icon svg { width: 22px; height: 22px; }
 .scan-details .scan-hint { color: #9aa8a0; }
 .scan-error { flex-basis: 100%; margin: 0; }
+.unreadable-card { margin-top: 20px; font-size: 13px; }
+.unreadable-card summary { cursor: pointer; font-weight: 600; }
+.unreadable-card li { margin-top: 6px; overflow-wrap: anywhere; }
 .page-footer { padding-top: 8px; border-top: 1px solid #e3e8e0; color: #a0aea3; font-size: 9px; font-weight: 750; letter-spacing: 1.3px; }
 .page-footer span { margin: 0 5px; }
 

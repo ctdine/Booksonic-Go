@@ -28,6 +28,9 @@ type Item struct {
 	Duration   *int
 	Size       int64
 	ModifiedAt time.Time
+	// Unreadable is set while scanning when ffprobe cannot read the audio. It
+	// is saved but not returned with library items.
+	Unreadable bool
 }
 
 type Statistics struct {
@@ -35,6 +38,7 @@ type Statistics struct {
 	Authors     int
 	BookFolders int
 	AudioFiles  int
+	Unreadable  int
 }
 
 type SelectedCover struct {
@@ -59,6 +63,11 @@ type GuardedRepository interface {
 	// SaveGuardedScan returns a *MissingFilesError and changes nothing when too
 	// many known audio files are missing.
 	SaveGuardedScan(ctx context.Context, root string, items []Item) (int64, error)
+}
+
+// UnreadableRepository lists the audio files that the last scan could not read.
+type UnreadableRepository interface {
+	UnreadableFiles(ctx context.Context, root string, limit int) ([]Item, error)
 }
 
 type Repository interface {

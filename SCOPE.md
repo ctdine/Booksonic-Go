@@ -17,6 +17,7 @@
 - Work behind the existing Cloudflare address and Nginx Proxy Manager setup,
   so users can connect from outside the home.
 - Optionally find cover art online.
+- List audio files that could not be read during a scan, so they can be replaced.
 
 ## Existing data
 

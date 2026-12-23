@@ -35,6 +35,7 @@ const (
 	adminCookieName  = "booksonic_admin"
 	adminSessionTTL  = 8 * time.Hour
 	maxAdminSessions = 4096
+	maxUnreadable    = 200
 )
 
 type adminUserStore interface {
@@ -69,6 +70,7 @@ type adminPage struct {
 	Configured bool
 	Scan       library.Status
 	Statistics library.Statistics
+	Unreadable []string
 	Error      string
 	Notice     string
 	Books      []coverBook
@@ -276,6 +278,11 @@ func (h *AdminHandler) dashboard(w http.ResponseWriter, r *http.Request, session
 		page.Statistics, err = h.scanner.Statistics(r.Context())
 		if err != nil {
 			h.internalError(w, "read library statistics", err)
+			return
+		}
+		page.Unreadable, err = h.scanner.UnreadableFiles(r.Context(), maxUnreadable)
+		if err != nil {
+			h.internalError(w, "list unreadable files", err)
 			return
 		}
 	}

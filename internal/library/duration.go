@@ -12,6 +12,15 @@ import (
 	"time"
 )
 
+var errInvalidDuration = errors.New("ffprobe returned an invalid duration")
+
+// unreadableAudio reports whether a probeDuration error means that ffprobe ran
+// normally but could not read the file, rather than being missing or stopped.
+func unreadableAudio(err error) bool {
+	var exit *exec.ExitError
+	return errors.Is(err, errInvalidDuration) || (errors.As(err, &exit) && exit.Exited())
+}
+
 func probeDuration(ctx context.Context, ffprobe string, file *os.File) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -27,7 +36,7 @@ func probeDuration(ctx context.Context, ffprobe string, file *os.File) (int, err
 	}
 	seconds, err := strconv.ParseFloat(strings.TrimSpace(string(output)), 64)
 	if err != nil || math.IsNaN(seconds) || math.IsInf(seconds, 0) || seconds <= 0 || seconds > 2147483647 {
-		return 0, errors.New("ffprobe returned an invalid duration")
+		return 0, errInvalidDuration
 	}
 	rounded := int(math.Round(seconds))
 	if rounded == 0 {

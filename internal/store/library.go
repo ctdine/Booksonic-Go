@@ -25,14 +25,29 @@ func (s *SQLite) LibraryStatistics(ctx context.Context, root string) (library.St
 			COUNT(CASE WHEN is_root = 1 THEN 1 END),
 			COUNT(CASE WHEN is_dir = 1 AND is_root = 0 AND parent_path = ? THEN 1 END),
 			COUNT(CASE WHEN is_album = 1 THEN 1 END),
-			COUNT(CASE WHEN is_dir = 0 THEN 1 END)
+			COUNT(CASE WHEN is_dir = 0 THEN 1 END),
+			COUNT(CASE WHEN unreadable = 1 THEN 1 END)
 		FROM library_items WHERE library_root = ?
-	`, root, root).Scan(&scanned, &stats.Authors, &stats.BookFolders, &stats.AudioFiles)
+	`, root, root).Scan(&scanned, &stats.Authors, &stats.BookFolders, &stats.AudioFiles, &stats.Unreadable)
 	if err != nil {
 		return library.Statistics{}, fmt.Errorf("read library statistics: %w", err)
 	}
 	stats.Scanned = scanned > 0
 	return stats, nil
+}
+
+var _ library.UnreadableRepository = (*SQLite)(nil)
+
+func (s *SQLite) UnreadableFiles(ctx context.Context, root string, limit int) ([]library.Item, error) {
+	rows, err := s.db.QueryContext(ctx,
+		"SELECT "+libraryItemColumns+" FROM library_items WHERE library_root = ? AND unreadable = 1 ORDER BY path LIMIT ?",
+		root, max(limit, 0),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list unreadable files: %w", err)
+	}
+	defer rows.Close()
+	return collectItems(rows)
 }
 
 // largeLibrary is the number of known audio files from which a scan missing
@@ -131,8 +146,8 @@ func (s *SQLite) saveScan(ctx context.Context, root string, items []library.Item
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO library_items (
 				library_root, path, parent_path, name, title, is_root, is_dir,
-				is_album, artist, album, track, size, modified_ns, generation, duration_seconds
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				is_album, artist, album, track, size, modified_ns, generation, duration_seconds, unreadable
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(library_root, path) DO UPDATE SET
 				parent_path = excluded.parent_path,
 				name = excluded.name,
@@ -151,12 +166,13 @@ func (s *SQLite) saveScan(ctx context.Context, root string, items []library.Item
 					ELSE excluded.duration_seconds END,
 				size = excluded.size,
 				modified_ns = excluded.modified_ns,
-				generation = excluded.generation
+				generation = excluded.generation,
+				unreadable = excluded.unreadable
 		`,
 			root, item.Path, item.ParentPath, item.Name, item.Title,
 			boolInt(item.IsRoot), boolInt(item.IsDir), boolInt(item.IsAlbum),
 			nullableString(item.Artist), nullableString(item.Album), track,
-			item.Size, item.ModifiedAt.UnixNano(), generation, nullableTrack(item.Duration),
+			item.Size, item.ModifiedAt.UnixNano(), generation, nullableTrack(item.Duration), boolInt(item.Unreadable),
 		); err != nil {
 			return 0, fmt.Errorf("save scanned library item: %w", err)
 		}

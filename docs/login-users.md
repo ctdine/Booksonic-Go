@@ -83,7 +83,10 @@ symbolic links. It uses `ffprobe` from FFmpeg 6 or newer (included in the
 Docker image) to read chapter durations. Install it on the server's `PATH`
 and rescan an existing library to populate durations. If a duration cannot be
 read, the scan logs explain the failure; a previously saved duration is kept
-only when the file has not changed. Book artwork is served from image files
+only when the file has not changed. Files that `ffprobe` cannot read are listed
+on the administration page (up to 200, with the full total) until a later scan
+can read them or they are removed. Nothing is listed for scans made without
+`ffprobe`. Book artwork is served from image files
 in the book's folder or its parent folder (for example, `cover.jpg`); a generic
 image is returned when no artwork is available. Plain-password login sends the
 password over the connection, so network access must use HTTPS through the

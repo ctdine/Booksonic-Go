@@ -143,6 +143,28 @@ func (s *Scanner) Statistics(ctx context.Context) (Statistics, error) {
 	return s.repository.LibraryStatistics(ctx, s.root)
 }
 
+// UnreadableFiles returns the library-relative paths of up to limit audio
+// files that the last saved scan could not read.
+func (s *Scanner) UnreadableFiles(ctx context.Context, limit int) ([]string, error) {
+	repository, ok := s.repository.(UnreadableRepository)
+	if !ok {
+		return nil, nil
+	}
+	items, err := repository.UnreadableFiles(ctx, s.root, limit)
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, 0, len(items))
+	for _, item := range items {
+		path, err := s.RelativePath(item)
+		if err != nil {
+			return nil, err
+		}
+		paths = append(paths, path)
+	}
+	return paths, nil
+}
+
 func (s *Scanner) Libraries(ctx context.Context) ([]Item, error) {
 	return s.repository.Libraries(ctx)
 }
@@ -577,6 +599,7 @@ func (s *Scanner) scan(ctx context.Context, allowRemovals bool) error {
 			}
 			if durationErr != nil {
 				s.logger.Printf("read audio duration for %q: %v", filepath.ToSlash(relative), durationErr)
+				item.Unreadable = unreadableAudio(durationErr)
 			} else {
 				item.Duration = &duration
 			}
